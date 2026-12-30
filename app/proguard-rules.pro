@@ -1,0 +1,1 @@
+# BrainPulse ProGuard Rules
