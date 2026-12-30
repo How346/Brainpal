@@ -1,17 +1,22 @@
-# BrainPulse — BrainPal-Style Reels, Shorts & Spotlight Counter + Dynamic Island
+# BrainPulse v2 — Short-Video Counter & Daily Limits
 
-A standalone Native Android app (`com.brainpulse.app`) built with Kotlin, Jetpack Compose, and custom Vector SVG artwork — completely separate from FocusGuard.
+A standalone Native Android app (`com.brainpulse.app`) built with Kotlin & Jetpack Compose.
 
-## Features
-- **Real-Time 4-Platform Short-Video Counter**: Accurately counts every **Instagram Reel**, **YouTube Short**, **Facebook Reel**, and **Snapchat Spotlight** (with off-screen pager filtering, comments-sheet pause, and 25-video LRU anti-double-count).
-- **Live Degrading Brain Visual**: Starts as a glowing healthy brain, cracks as your count climbs, overheats with smoke wisps, and shatters if you doomscroll past your limit — plus an interactive **Preview Decay** slider (`0 -> 220`).
-- **Auto-Appearing Dynamic Island**: Pops in automatically whenever you enter Reels, Shorts, Facebook Reels, or Spotlight showing live count, scroll timer, and a draining Brain Health ring — tap to expand **Exit Reels** or **Block Feed**.
-- **Smart Reel Blocks (100% Free)**: Cap your daily reel count or block short feeds per-platform while keeping DMs and normal app features usable, plus **Dopamine Breaks** every 10/15/25/40 reels.
-- **Scroll Battles**: Challenge friends via offline shareable WhatsApp Battle Codes (`BP1:...`) or compete against built-in daily challengers — **lower count wins!**
-- **Custom Vector SVGs**: Custom adaptive brain launcher icon, platform vector SVGs, streak flame, and battle swords.
+## What Changed in v2
+1. **Detection & Counting Accuracy Overhaul (`ScrollTrackerService.kt`)**:
+   - **Non-starving throttled evaluation**: Prevents rapid content-change events (progress bars, live captions, audio marquees) from blocking the detector during playback.
+   - **Geometric right-edge column check**: Verifies vertically aligned action icons on the right edge instead of fragile view IDs alone, preventing Home-feed false positives on Instagram, Facebook, YouTube, and Snapchat.
+   - **Normalized video identity & similarity matching**: Strips volatile numbers, likes, views, timestamps, and boilerplate labels so liking a video or updating counts never triggers duplicate increments.
+   - **Accurate comments/share sheet guard**: Fixes the bug where Facebook/Instagram comment button IDs froze counting permanently.
+   - **Screen-off listener**: Immediately pauses the live scroll timer and hides the floating pill when the screen locks.
+   - **Built-in Detection Diagnostics & Sensitivity (`Strict` / `Balanced` / `Responsive`)**: Inspect live detection logs and fine-tune swipe thresholds right inside the app, plus manual `-1/+1` adjustments per platform.
+2. **Editorial Neutral Dark UI**:
+   - Replaces neon gradients and glowing borders with a restrained graphite palette (`#0D0E11` canvas, `#15171C` surfaces, `#262A33` hairline borders, `#F2F3F5` alabaster primary actions).
+   - Minimal precision tick-dial meter with understated line-art brain glyph and tabular numerals.
+   - Clean persistent 4-tab bottom navigation bar (`Today`, `Limits`, `Compare`, `Insights`).
+   - Matte obsidian floating counter pill with subtle hairline rim and quick expand controls.
 
 ## Build via GitHub Actions
-1. Create a NEW GitHub repository (separate from FocusGuard) and upload all extracted files including `.github/workflows/build.yml`.
-2. Open the **Actions** tab and run **Build BrainPulse APK**.
-3. Download `BrainPulse-debug-apk` from **Artifacts** and install on your phone.
-4. Enable **Accessibility** and **Dynamic Island Overlay** from the top setup cards.
+1. Push all 26 files (including `.github/workflows/build.yml`) to your BrainPulse GitHub repository.
+2. Open **Actions** -> **Build BrainPulse v2 APK**.
+3. Download **`BrainPulse-v2-debug-apk`** from **Artifacts** and install on Android.

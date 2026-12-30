@@ -1,6 +1,5 @@
 package com.brainpulse.app
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -13,10 +12,8 @@ import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -27,11 +24,10 @@ class BrainBreakOverlay(
 
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val easeOut = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val easeOut = PathInterpolator(0.2f, 0.9f, 0.2f, 1f)
 
     private var rootView: LinearLayout? = null
     private var isShowing = false
-    private var pulseAnimator: ValueAnimator? = null
     private var countdownRunnable: Runnable? = null
 
     private fun dp(value: Int): Int {
@@ -63,63 +59,60 @@ class BrainBreakOverlay(
                 onExitFeed()
             }
 
-            val badge = TextView(context).apply {
-                text = if (isAllDayBlock) "ALL-DAY REEL BLOCK" else "DAILY REEL CAP REACHED"
-                setTextColor(Color.parseColor("#FF5C97"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                letterSpacing = 0.14f
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(50).toFloat()
-                    setColor(Color.parseColor("#24FF5C97"))
-                    setStroke(dp(1), Color.parseColor("#66FF5C97"))
-                }
+            val label = TextView(context).apply {
+                text = if (isAllDayBlock) "Feed paused" else "Daily limit reached"
+                setTextColor(Color.parseColor("#D9625C"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
             }
 
             val countHero = TextView(context).apply {
                 text = "$todayCount"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 62f)
+                setTextColor(Color.parseColor("#F2F3F5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 64f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 fontFeatureSettings = "tnum"
                 gravity = Gravity.CENTER
-                setPadding(0, dp(16), 0, 0)
+                setPadding(0, dp(8), 0, dp(2))
             }
 
             val titleTv = TextView(context).apply {
-                text = if (isAllDayBlock) "$platformName Feed Locked" else "Your Brain Needs a Rest"
-                setTextColor(Color.parseColor("#F8FAFC"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                text = if (isAllDayBlock) {
+                    "$platformName short videos are turned off"
+                } else {
+                    "You reached your limit for today"
+                }
+                setTextColor(Color.parseColor("#F2F3F5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, dp(8))
+                setPadding(dp(8), dp(12), dp(8), dp(8))
             }
 
             val subTv = TextView(context).apply {
                 text = if (dailyLimit > 0) {
-                    "Limit $todayCount/$dailyLimit reached  \u2022  Brain Health $brainHealth%\nMessages & normal parts of $platformName still work."
+                    "$todayCount of $dailyLimit videos watched \u00B7 Focus reserve $brainHealth%.\nDirect messages and other parts of $platformName remain available."
                 } else {
-                    "Brain Health $brainHealth%  •  Only short videos are blocked."
+                    "Focus reserve $brainHealth%. Only the short-video feed is blocked."
                 }
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#9399A6"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 gravity = Gravity.CENTER
-                setPadding(dp(8), 0, dp(8), dp(28))
+                setPadding(dp(12), 0, dp(12), dp(36))
             }
 
             val exitBtn = TextView(context).apply {
-                text = "Save My Brain (Exit Reels)"
-                setTextColor(Color.parseColor("#0A0C16"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                text = "Leave feed"
+                setTextColor(Color.parseColor("#0D0E11"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(24), dp(15), dp(24), dp(15))
+                setPadding(dp(24), dp(14), dp(24), dp(14))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor("#FF5C97"))
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#F2F3F5"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -131,7 +124,7 @@ class BrainBreakOverlay(
                 }
             }
 
-            container.addView(badge)
+            container.addView(label)
             container.addView(countHero)
             container.addView(titleTv)
             container.addView(subTv)
@@ -139,12 +132,11 @@ class BrainBreakOverlay(
 
             if (isAllDayBlock && onTurnOffAllDay != null) {
                 val turnOffBtn = TextView(context).apply {
-                    text = "Turn All-Day Block Off"
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    text = "Disable feed block"
+                    setTextColor(Color.parseColor("#9399A6"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                     gravity = Gravity.CENTER
-                    setPadding(dp(16), dp(16), dp(16), dp(8))
+                    setPadding(dp(16), dp(18), dp(16), dp(8))
                     setOnClickListener {
                         dismiss()
                         onTurnOffAllDay()
@@ -173,79 +165,51 @@ class BrainBreakOverlay(
                 onStopScrolling()
             }
 
-            val badge = TextView(context).apply {
-                text = "DOPAMINE BREAK"
-                setTextColor(Color.parseColor("#38BDF8"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                letterSpacing = 0.16f
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(50).toFloat()
-                    setColor(Color.parseColor("#2038BDF8"))
-                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
-                }
-            }
-
-            val orbHolder = FrameLayout(context).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(132), dp(132)).apply {
-                    topMargin = dp(24)
-                    bottomMargin = dp(18)
-                }
-            }
-
-            val halo = View(context).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(106), dp(106), Gravity.CENTER)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#2BFF5C97"))
-                }
-            }
-
-            val core = TextView(context).apply {
-                text = "$brainHealth%"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            val label = TextView(context).apply {
+                text = "Check-in"
+                setTextColor(Color.parseColor("#D4A359"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
-                layoutParams = FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#FF5C97"))
-                }
             }
 
-            orbHolder.addView(halo)
-            orbHolder.addView(core)
+            val countTv = TextView(context).apply {
+                text = "$todayCount"
+                setTextColor(Color.parseColor("#F2F3F5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 62f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(4))
+            }
 
             val titleTv = TextView(context).apply {
-                text = "$todayCount Reels Scrolled Today"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                text = "videos watched today"
+                setTextColor(Color.parseColor("#F2F3F5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
             }
 
             val subTv = TextView(context).apply {
-                text = "Pause for 5 seconds. Are you scrolling on autopilot?"
-                setTextColor(Color.parseColor("#94A3B8"))
+                text = "Focus reserve $brainHealth%. Take a brief pause before continuing."
+                setTextColor(Color.parseColor("#9399A6"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 gravity = Gravity.CENTER
-                setPadding(dp(10), dp(8), dp(10), dp(26))
+                setPadding(dp(12), dp(8), dp(12), dp(34))
             }
 
             val stopBtn = TextView(context).apply {
-                text = "Stop Scrolling Now"
-                setTextColor(Color.parseColor("#042616"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                text = "Close feed"
+                setTextColor(Color.parseColor("#0D0E11"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(22), dp(15), dp(22), dp(15))
+                setPadding(dp(22), dp(14), dp(22), dp(14))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor("#10B981"))
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#F2F3F5"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -259,13 +223,12 @@ class BrainBreakOverlay(
 
             var secsLeft = 5
             val continueBtn = TextView(context).apply {
-                text = "Breathe... (${secsLeft}s)"
-                setTextColor(Color.parseColor("#64748B"))
+                text = "Continue in ${secsLeft}s"
+                setTextColor(Color.parseColor("#5F6674"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
                 isEnabled = false
-                setPadding(dp(16), dp(15), dp(16), dp(10))
+                setPadding(dp(16), dp(18), dp(16), dp(10))
                 setOnClickListener {
                     if (isEnabled) {
                         dismiss()
@@ -274,8 +237,8 @@ class BrainBreakOverlay(
                 }
             }
 
-            container.addView(badge)
-            container.addView(orbHolder)
+            container.addView(label)
+            container.addView(countTv)
             container.addView(titleTv)
             container.addView(subTv)
             container.addView(stopBtn)
@@ -283,28 +246,16 @@ class BrainBreakOverlay(
 
             attachContainer(container)
 
-            pulseAnimator = ValueAnimator.ofFloat(0.88f, 1.22f).apply {
-                duration = 2400L
-                repeatMode = ValueAnimator.REVERSE
-                repeatCount = ValueAnimator.INFINITE
-                addUpdateListener { a ->
-                    val v = a.animatedValue as Float
-                    halo.scaleX = v
-                    halo.scaleY = v
-                }
-                start()
-            }
-
             val ticker = object : Runnable {
                 override fun run() {
                     if (!isShowing) return
                     secsLeft--
                     if (secsLeft <= 0) {
-                        continueBtn.text = "Continue Scrolling"
-                        continueBtn.setTextColor(Color.parseColor("#CBD5E1"))
+                        continueBtn.text = "Continue watching"
+                        continueBtn.setTextColor(Color.parseColor("#D4D7DD"))
                         continueBtn.isEnabled = true
                     } else {
-                        continueBtn.text = "Breathe... (${secsLeft}s)"
+                        continueBtn.text = "Continue in ${secsLeft}s"
                         mainHandler.postDelayed(this, 1000L)
                     }
                 }
@@ -328,8 +279,8 @@ class BrainBreakOverlay(
                 }
             }
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F707080F"))
-            setPadding(dp(28), dp(40), dp(28), dp(40))
+            setBackgroundColor(Color.parseColor("#F50D0E11"))
+            setPadding(dp(32), dp(40), dp(32), dp(40))
         }
     }
 
@@ -353,7 +304,7 @@ class BrainBreakOverlay(
             rootView = container
             isShowing = true
             container.requestFocus()
-            container.animate().alpha(1f).setDuration(210L).setInterpolator(easeOut).start()
+            container.animate().alpha(1f).setDuration(200L).setInterpolator(easeOut).start()
         } catch (_: Exception) {
             isShowing = false
             onExitFeed()
@@ -362,13 +313,13 @@ class BrainBreakOverlay(
 
     fun dismiss() {
         mainHandler.post {
-            stopAnims()
+            stopTimers()
             val v = rootView ?: return@post
             if (!isShowing) return@post
             isShowing = false
             v.animate()
                 .alpha(0f)
-                .setDuration(150L)
+                .setDuration(140L)
                 .withEndAction {
                     try {
                         windowManager.removeViewImmediate(v)
@@ -380,15 +331,13 @@ class BrainBreakOverlay(
         }
     }
 
-    private fun stopAnims() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
+    private fun stopTimers() {
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
     }
 
     private fun dismissImmediate() {
-        stopAnims()
+        stopTimers()
         val v = rootView ?: return
         try {
             windowManager.removeViewImmediate(v)

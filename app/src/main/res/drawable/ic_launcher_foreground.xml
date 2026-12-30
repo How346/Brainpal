@@ -4,22 +4,22 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Left Brain Hemisphere -->
+    <!-- Precision Outer Ring -->
     <path
-        android:fillColor="#FF5C97"
-        android:pathData="M53,30 C44,29 36,34 34,42 C29,44 26,50 28,57 C26,64 31,72 39,74 C43,78 50,78 53,74 Z" />
-    <!-- Right Brain Hemisphere -->
+        android:strokeColor="#3A3F4B"
+        android:strokeWidth="3.2"
+        android:pathData="M54,28a26,26 0,1 1,0 52a26,26 0,1 1,0 -52" />
+    <!-- Active Arc Segment -->
     <path
-        android:fillColor="#F43F8E"
-        android:pathData="M55,30 C64,29 72,34 74,42 C79,44 82,50 80,57 C82,64 77,72 69,74 C65,78 58,78 55,74 Z" />
-    <!-- Sulci / Folds -->
-    <path
-        android:strokeColor="#FFF1F7"
-        android:strokeWidth="2.4"
+        android:strokeColor="#52B788"
+        android:strokeWidth="3.6"
         android:strokeLineCap="round"
-        android:pathData="M37,46 C41,44 45,47 47,45 M34,58 C39,56 43,60 48,57 M71,46 C67,44 63,47 61,45 M74,58 C69,56 65,60 60,57" />
-    <!-- Sparkle Accent -->
+        android:pathData="M54,28A26,26 0,0 1,78.5 63" />
+    <!-- Crisp Pulse Line -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M78,28 L80,33 L85,35 L80,37 L78,42 L76,37 L71,35 L76,33 Z" />
+        android:strokeColor="#F2F3F5"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,54 L44,54 L49,42 L56,66 L61,51 L65,54 L74,54" />
 </vector>

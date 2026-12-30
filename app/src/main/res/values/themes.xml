@@ -1,6 +1,6 @@
 <resources>
     <style name="Theme.BrainPulse" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#07080F</item>
-        <item name="android:navigationBarColor">#0A0C16</item>
+        <item name="android:statusBarColor">#0D0E11</item>
+        <item name="android:navigationBarColor">#111318</item>
     </style>
 </resources>

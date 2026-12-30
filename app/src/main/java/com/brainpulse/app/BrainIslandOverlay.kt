@@ -33,19 +33,18 @@ class BrainIslandOverlay(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = PrefsManager(context)
 
-    private val fluidEaseOut = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val fluidEaseOut = PathInterpolator(0.2f, 0.9f, 0.2f, 1f)
     private val fluidEaseIn = PathInterpolator(0.4f, 0f, 1f, 1f)
 
     private var windowContainer: FrameLayout? = null
     private var pillCard: LinearLayout? = null
     private var expandedPanel: LinearLayout? = null
 
-    private var dotGlowView: View? = null
-    private var dotCoreView: View? = null
+    private var dotView: View? = null
     private var platformLabel: TextView? = null
     private var countTextView: TextView? = null
-    private var timerBadgeView: TextView? = null
-    private var healthRingView: BrainHealthMiniRing? = null
+    private var timerTextView: TextView? = null
+    private var healthRingView: MiniProgressRing? = null
     private var expandedStatusText: TextView? = null
 
     private var isExpanded = false
@@ -70,7 +69,7 @@ class BrainIslandOverlay(
     }
 
     private fun computeYOffset(): Int {
-        return (getStatusBarHeight() * 0.25f).toInt() + dp(prefs.islandTopOffsetDp)
+        return (getStatusBarHeight() * 0.22f).toInt() + dp(prefs.islandTopOffsetDp)
     }
 
     private fun formatTime(sec: Int): String {
@@ -100,38 +99,42 @@ class BrainIslandOverlay(
             val pill = pillCard ?: return@post
             pill.animate().cancel()
 
-            val healthColor = when {
-                brainHealth >= 65 -> Color.parseColor("#FF5C97")
-                brainHealth >= 35 -> Color.parseColor("#F59E0B")
-                else -> Color.parseColor("#EF4444")
+            val statusColor = when {
+                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#D9625C")
+                dailyLimit > 0 && totalCount >= (dailyLimit * 0.75f).toInt() -> Color.parseColor("#D4A359")
+                else -> Color.parseColor("#52B788")
             }
 
-            val borderColor = when {
-                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#CCEF4444")
-                brainHealth < 40 -> Color.parseColor("#99F59E0B")
-                else -> Color.parseColor("#3DFFFFFF")
+            val rimColor = when {
+                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#77D9625C")
+                else -> Color.parseColor("#2BFFFFFF")
             }
 
-            applyPillSurface(borderColor)
-            applyDotColors(Color.parseColor(accentHex))
+            applyPillSurface(rimColor)
+            dotView?.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(accentHex))
+            }
 
             platformLabel?.text = feedLabel
-            countTextView?.text = if (dailyLimit > 0) "$platformCount • $totalCount/$dailyLimit" else "$platformCount"
+            countTextView?.text = if (dailyLimit > 0) "$platformCount \u00B7 $totalCount/$dailyLimit" else "$platformCount"
             countTextView?.setTextColor(
-                when {
-                    dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#FCA5A5")
-                    brainHealth < 40 -> Color.parseColor("#FDE68A")
-                    else -> Color.WHITE
-                }
+                if (dailyLimit > 0 && totalCount >= dailyLimit) Color.parseColor("#E89692")
+                else Color.parseColor("#F2F3F5")
             )
 
-            timerBadgeView?.visibility = View.VISIBLE
-            timerBadgeView?.text = formatTime(scrollSeconds)
+            timerTextView?.visibility = View.VISIBLE
+            timerTextView?.text = formatTime(scrollSeconds)
 
             healthRingView?.visibility = View.VISIBLE
-            healthRingView?.setProgressAnimated(brainHealth / 100f, healthColor)
+            val progress = if (dailyLimit > 0) {
+                (totalCount.toFloat() / dailyLimit.toFloat()).coerceIn(0f, 1f)
+            } else {
+                (brainHealth / 100f).coerceIn(0f, 1f)
+            }
+            healthRingView?.setProgressAnimated(progress, statusColor)
 
-            expandedStatusText?.text = "Brain Health $brainHealth%  •  $totalCount reels today"
+            expandedStatusText?.text = "Focus reserve $brainHealth% \u00B7 $totalCount today"
 
             attachOrPulse(animateIncrement)
 
@@ -145,34 +148,7 @@ class BrainIslandOverlay(
         if (!isAddedToWindow || isHiding) return
         mainHandler.post {
             if (!isAddedToWindow || isHiding) return@post
-            timerBadgeView?.text = formatTime(scrollSeconds)
-        }
-    }
-
-    fun showAlert(message: String, accentHex: String = "#FF5C97", durationMs: Long = 2500L) {
-        if (!Settings.canDrawOverlays(context)) return
-
-        mainHandler.post {
-            mainHandler.removeCallbacks(autoHideRunnable)
-            mainHandler.removeCallbacks(autoCollapseRunnable)
-            isHiding = false
-            isExpanded = false
-            ensureBuilt()
-
-            expandedPanel?.visibility = View.GONE
-            healthRingView?.visibility = View.GONE
-            timerBadgeView?.visibility = View.GONE
-
-            val accent = Color.parseColor(accentHex)
-            applyPillSurface(accent)
-            applyDotColors(accent)
-
-            platformLabel?.text = "BrainPulse"
-            countTextView?.text = message
-            countTextView?.setTextColor(Color.WHITE)
-
-            attachOrPulse(animateIncrement = true)
-            mainHandler.postDelayed(autoHideRunnable, durationMs)
+            timerTextView?.text = formatTime(scrollSeconds)
         }
     }
 
@@ -189,10 +165,10 @@ class BrainIslandOverlay(
             pill.animate().cancel()
             pill.animate()
                 .alpha(0f)
-                .scaleX(0.76f)
-                .scaleY(0.72f)
-                .translationY(-dp(14).toFloat())
-                .setDuration(190L)
+                .scaleX(0.84f)
+                .scaleY(0.82f)
+                .translationY(-dp(10).toFloat())
+                .setDuration(170L)
                 .setInterpolator(fluidEaseIn)
                 .withEndAction {
                     if (isHiding) {
@@ -219,16 +195,13 @@ class BrainIslandOverlay(
         if (expand) {
             panel.visibility = View.VISIBLE
             panel.alpha = 0f
-            panel.animate().alpha(1f).setDuration(180L).setInterpolator(fluidEaseOut).start()
-            pill.animate()
-                .scaleX(1.03f)
-                .scaleY(1.03f)
-                .setDuration(120L)
-                .withEndAction { pill.animate().scaleX(1f).scaleY(1f).setDuration(120L).start() }
+            panel.animate().alpha(1f).setDuration(160L).setInterpolator(fluidEaseOut).start()
+            pill.animate().scaleX(1.02f).scaleY(1.02f).setDuration(110L)
+                .withEndAction { pill.animate().scaleX(1f).scaleY(1f).setDuration(110L).start() }
                 .start()
-            mainHandler.postDelayed(autoCollapseRunnable, 4800L)
+            mainHandler.postDelayed(autoCollapseRunnable, 4500L)
         } else {
-            panel.animate().alpha(0f).setDuration(130L).withEndAction { panel.visibility = View.GONE }.start()
+            panel.animate().alpha(0f).setDuration(120L).withEndAction { panel.visibility = View.GONE }.start()
         }
     }
 
@@ -238,14 +211,14 @@ class BrainIslandOverlay(
         val container = FrameLayout(context).apply {
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(10), dp(4), dp(10), dp(10))
+            setPadding(dp(8), dp(4), dp(8), dp(8))
         }
 
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(13), dp(7), dp(13), dp(7))
-            elevation = dp(14).toFloat()
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            elevation = dp(10).toFloat()
             setOnClickListener { setExpanded(!isExpanded) }
         }
 
@@ -254,48 +227,38 @@ class BrainIslandOverlay(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val dotHolder = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) }
+        val dot = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(8) }
         }
-        val glow = View(context).apply { layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER) }
-        val core = View(context).apply { layoutParams = FrameLayout.LayoutParams(dp(7), dp(7), Gravity.CENTER) }
-        dotHolder.addView(glow)
-        dotHolder.addView(core)
 
         val label = TextView(context).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#B5BBC7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
         }
 
         val div = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(1), dp(11)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(1), dp(10)).apply {
                 marginStart = dp(8)
                 marginEnd = dp(8)
             }
-            setBackgroundColor(Color.parseColor("#2A3448"))
+            setBackgroundColor(Color.parseColor("#2A2E38"))
         }
 
         val countTv = TextView(context).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F2F3F5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             fontFeatureSettings = "tnum"
             maxLines = 1
         }
 
-        val timeBadge = TextView(context).apply {
-            setTextColor(Color.parseColor("#94A3B8"))
+        val timerTv = TextView(context).apply {
+            setTextColor(Color.parseColor("#8A919E"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             fontFeatureSettings = "tnum"
-            setPadding(dp(7), dp(2), dp(7), dp(2))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(30).toFloat()
-                setColor(Color.parseColor("#161D30"))
-            }
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -303,18 +266,18 @@ class BrainIslandOverlay(
             ).apply { marginStart = dp(8) }
         }
 
-        val ring = BrainHealthMiniRing(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginStart = dp(8) }
+        val ring = MiniProgressRing(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(8) }
         }
 
-        row.addView(dotHolder)
+        row.addView(dot)
         row.addView(label)
         row.addView(div)
         row.addView(countTv)
-        row.addView(timeBadge)
+        row.addView(timerTv)
         row.addView(ring)
 
-        // Expanded Interactive Controls
+        // Clean Expanded Control Panel
         val expanded = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -323,8 +286,8 @@ class BrainIslandOverlay(
         }
 
         val statusTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(Color.parseColor("#9399A6"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 1
             gravity = Gravity.CENTER
         }
@@ -335,13 +298,13 @@ class BrainIslandOverlay(
             setPadding(0, dp(8), 0, 0)
         }
 
-        val exitBtn = createPillBtn("Exit Reels", "#3F1426", "#FF85B3") {
+        val exitBtn = createPillBtn("Exit feed", "#F2F3F5", "#0D0E11") {
             setExpanded(false)
             onExitFeedRequested?.invoke()
             hide()
         }
 
-        val blockBtn = createPillBtn("Block Feed", "#3A260B", "#FDE047") {
+        val blockBtn = createPillBtn("Block today", "#23262E", "#E5E7EB") {
             setExpanded(false)
             onBlockPlatformRequested?.invoke()
             hide()
@@ -349,10 +312,10 @@ class BrainIslandOverlay(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(7) }
+            ).apply { marginStart = dp(6) }
         }
 
-        val appBtn = createPillBtn("BrainPulse", "#102820", "#34D399") {
+        val appBtn = createPillBtn("Open", "#23262E", "#B5BBC7") {
             setExpanded(false)
             try {
                 val intent = Intent(context, MainActivity::class.java).apply {
@@ -365,7 +328,7 @@ class BrainIslandOverlay(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(7) }
+            ).apply { marginStart = dp(6) }
         }
 
         btnRow.addView(exitBtn)
@@ -389,11 +352,10 @@ class BrainIslandOverlay(
         windowContainer = container
         pillCard = pill
         expandedPanel = expanded
-        dotGlowView = glow
-        dotCoreView = core
+        dotView = dot
         platformLabel = label
         countTextView = countTv
-        timerBadgeView = timeBadge
+        timerTextView = timerTv
         healthRingView = ring
         expandedStatusText = statusTv
     }
@@ -407,7 +369,7 @@ class BrainIslandOverlay(
             setPadding(dp(11), dp(5), dp(11), dp(5))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(40).toFloat()
+                cornerRadius = dp(18).toFloat()
                 setColor(Color.parseColor(bgHex))
             }
             setOnClickListener { onClick() }
@@ -417,20 +379,9 @@ class BrainIslandOverlay(
     private fun applyPillSurface(strokeColor: Int) {
         pillCard?.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(24).toFloat()
-            setColor(Color.parseColor("#FA06080F"))
+            cornerRadius = dp(20).toFloat()
+            setColor(Color.parseColor("#FA0A0B0E"))
             setStroke(dp(1), strokeColor)
-        }
-    }
-
-    private fun applyDotColors(color: Int) {
-        dotGlowView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.argb(72, Color.red(color), Color.green(color), Color.blue(color)))
-        }
-        dotCoreView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
         }
     }
 
@@ -460,9 +411,9 @@ class BrainIslandOverlay(
             currentParams = params
             try {
                 pill.alpha = 0f
-                pill.scaleX = 0.72f
-                pill.scaleY = 0.72f
-                pill.translationY = -dp(16).toFloat()
+                pill.scaleX = 0.85f
+                pill.scaleY = 0.85f
+                pill.translationY = -dp(12).toFloat()
                 windowManager.addView(container, params)
                 isAddedToWindow = true
                 pill.animate()
@@ -470,7 +421,7 @@ class BrainIslandOverlay(
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationY(0f)
-                    .setDuration(260L)
+                    .setDuration(220L)
                     .setInterpolator(fluidEaseOut)
                     .start()
             } catch (_: Exception) {
@@ -489,36 +440,31 @@ class BrainIslandOverlay(
             pill.alpha = 1f
             pill.translationY = 0f
             if (animateIncrement) {
-                pill.animate()
-                    .scaleX(1.055f)
-                    .scaleY(1.055f)
-                    .setDuration(105L)
-                    .setInterpolator(fluidEaseOut)
+                pill.animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).setInterpolator(fluidEaseOut)
                     .withEndAction {
-                        pill.animate().scaleX(1f).scaleY(1f).setDuration(160L).setInterpolator(fluidEaseOut).start()
+                        pill.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(fluidEaseOut).start()
                     }
                     .start()
-
                 countTextView?.let { tv ->
-                    tv.alpha = 0.4f
-                    tv.translationY = dp(4).toFloat()
-                    tv.animate().alpha(1f).translationY(0f).setDuration(175L).setInterpolator(fluidEaseOut).start()
+                    tv.alpha = 0.45f
+                    tv.translationY = dp(3).toFloat()
+                    tv.animate().alpha(1f).translationY(0f).setDuration(160L).setInterpolator(fluidEaseOut).start()
                 }
             }
         }
     }
 
-    private class BrainHealthMiniRing(context: Context) : View(context) {
-        private var progress = 1f
+    private class MiniProgressRing(context: Context) : View(context) {
+        private var progress = 0f
         private var animator: ValueAnimator? = null
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#242D42")
+            color = Color.parseColor("#2B2F3A")
             strokeCap = Paint.Cap.ROUND
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#FF5C97")
+            color = Color.parseColor("#52B788")
             strokeCap = Paint.Cap.ROUND
         }
         private val oval = RectF()
@@ -527,7 +473,7 @@ class BrainIslandOverlay(
             fillPaint.color = color
             animator?.cancel()
             animator = ValueAnimator.ofFloat(progress, target.coerceIn(0f, 1f)).apply {
-                duration = 260L
+                duration = 240L
                 addUpdateListener {
                     progress = it.animatedValue as Float
                     invalidate()

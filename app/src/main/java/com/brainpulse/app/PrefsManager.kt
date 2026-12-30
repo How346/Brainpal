@@ -10,6 +10,7 @@ enum class ShortPlatform(
     val id: String,
     val displayName: String,
     val feedLabel: String,
+    val shortCode: String,
     val accentHex: String,
     val accentLong: Long,
     val packages: Set<String>
@@ -18,32 +19,40 @@ enum class ShortPlatform(
         id = "instagram",
         displayName = "Instagram",
         feedLabel = "Reels",
-        accentHex = "#E1306C",
-        accentLong = 0xFFE1306CL,
+        shortCode = "IG",
+        accentHex = "#D9487A",
+        accentLong = 0xFFD9487AL,
         packages = setOf("com.instagram.android", "com.instagram.lite")
     ),
     YOUTUBE(
         id = "youtube",
         displayName = "YouTube",
         feedLabel = "Shorts",
-        accentHex = "#FF2D2D",
-        accentLong = 0xFFFF2D2DL,
-        packages = setOf("com.google.android.youtube", "app.revanced.android.youtube")
+        shortCode = "YT",
+        accentHex = "#DC3E3E",
+        accentLong = 0xFFDC3E3EL,
+        packages = setOf(
+            "com.google.android.youtube",
+            "app.revanced.android.youtube",
+            "app.rvx.android.youtube"
+        )
     ),
     FACEBOOK(
         id = "facebook",
         displayName = "Facebook",
         feedLabel = "FB Reels",
-        accentHex = "#1877F2",
-        accentLong = 0xFF1877F2L,
+        shortCode = "FB",
+        accentHex = "#3B74C4",
+        accentLong = 0xFF3B74C4L,
         packages = setOf("com.facebook.katana", "com.facebook.lite")
     ),
     SNAPCHAT(
         id = "snapchat",
         displayName = "Snapchat",
         feedLabel = "Spotlight",
-        accentHex = "#FACC15",
-        accentLong = 0xFFFACC15L,
+        shortCode = "SC",
+        accentHex = "#E3BC3B",
+        accentLong = 0xFFE3BC3BL,
         packages = setOf("com.snapchat.android")
     );
 
@@ -52,6 +61,18 @@ enum class ShortPlatform(
             return entries.firstOrNull { it.packages.contains(pkg) }
         }
     }
+}
+
+enum class CountSensitivity(
+    val id: String,
+    val label: String,
+    val minDwellMs: Long,
+    val swipeRatioThreshold: Float,
+    val description: String
+) {
+    STRICT("strict", "Strict", 1600L, 0.28f, "Fewer accidental counts on fast flicks"),
+    BALANCED("balanced", "Balanced", 1050L, 0.16f, "Recommended for most phones"),
+    RESPONSIVE("responsive", "Responsive", 700L, 0.10f, "Counts very rapid scrolling")
 }
 
 data class DailyScrollRecord(
@@ -77,7 +98,7 @@ data class BattleRival(
 
 class PrefsManager(context: Context) {
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("brainpulse_prefs_v1", Context.MODE_PRIVATE)
+        context.getSharedPreferences("brainpulse_prefs_v2", Context.MODE_PRIVATE)
 
     private fun dateKey(offsetDays: Int = 0): String {
         val cal = Calendar.getInstance()
@@ -91,9 +112,8 @@ class PrefsManager(context: Context) {
         return SimpleDateFormat("EEE", Locale.US).format(cal.time)
     }
 
-    // Core BrainPal Settings
     var dailyLimit: Int
-        get() = prefs.getInt("daily_limit", 50) // 0 = unlimited
+        get() = prefs.getInt("daily_limit", 50)
         set(value) = prefs.edit().putInt("daily_limit", value.coerceIn(0, 250)).apply()
 
     var autoBlockAtLimit: Boolean
@@ -104,12 +124,8 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("block_all_day", false)
         set(value) = prefs.edit().putBoolean("block_all_day", value).apply()
 
-    var strictLock: Boolean
-        get() = prefs.getBoolean("strict_lock", false)
-        set(value) = prefs.edit().putBoolean("strict_lock", value).apply()
-
     var breakEveryNReels: Int
-        get() = prefs.getInt("break_every_n", 15) // 0 = off
+        get() = prefs.getInt("break_every_n", 15)
         set(value) = prefs.edit().putInt("break_every_n", value).apply()
 
     var dynamicIslandEnabled: Boolean
@@ -124,7 +140,13 @@ class PrefsManager(context: Context) {
         get() = prefs.getString("user_name", "You") ?: "You"
         set(value) = prefs.edit().putString("user_name", value.trim().ifEmpty { "You" }).apply()
 
-    // Per-platform tracking & blocking toggles
+    var sensitivity: CountSensitivity
+        get() {
+            val raw = prefs.getString("count_sensitivity", CountSensitivity.BALANCED.id)
+            return CountSensitivity.entries.firstOrNull { it.id == raw } ?: CountSensitivity.BALANCED
+        }
+        set(value) = prefs.edit().putString("count_sensitivity", value.id).apply()
+
     fun isPlatformTracked(platform: ShortPlatform): Boolean {
         return prefs.getBoolean("track_${platform.id}", true)
     }
@@ -141,7 +163,6 @@ class PrefsManager(context: Context) {
         prefs.edit().putBoolean("block_${platform.id}", blocked).apply()
     }
 
-    // Platform counts
     fun getTodayCount(platform: ShortPlatform): Int {
         return prefs.getInt("cnt_${platform.id}_${dateKey()}", 0)
     }
@@ -149,8 +170,17 @@ class PrefsManager(context: Context) {
     fun incrementCount(platform: ShortPlatform): Int {
         val k = "cnt_${platform.id}_${dateKey()}"
         val next = prefs.getInt(k, 0) + 1
+        prefs.edit()
+            .putInt(k, next)
+            .putBoolean("active_${dateKey()}", true)
+            .apply()
+        return next
+    }
+
+    fun adjustTodayCount(platform: ShortPlatform, delta: Int): Int {
+        val k = "cnt_${platform.id}_${dateKey()}"
+        val next = (prefs.getInt(k, 0) + delta).coerceAtLeast(0)
         prefs.edit().putInt(k, next).apply()
-        markActiveDay()
         return next
     }
 
@@ -177,34 +207,26 @@ class PrefsManager(context: Context) {
         return next
     }
 
-    // Brain Health (100% at 0 reels -> 0% at max(200, dailyLimit*2))
     fun computeBrainHealth(reelCount: Int = getTodayTotal()): Int {
-        val fryThreshold = if (dailyLimit > 0) maxOf(dailyLimit * 2, 100) else 200
-        val ratio = reelCount.toFloat() / fryThreshold.toFloat()
+        val ceiling = if (dailyLimit > 0) maxOf(dailyLimit * 2, 100) else 200
+        val ratio = reelCount.toFloat() / ceiling.toFloat()
         return (100f * (1f - ratio)).toInt().coerceIn(0, 100)
     }
 
-    // Streak: consecutive days active under daily limit (just like BrainPal's flame!)
-    fun markActiveDay() {
-        prefs.edit().putBoolean("active_${dateKey()}", true).apply()
-    }
-
     fun getCleanStreakDays(): Int {
-        markActiveDay()
         val cap = if (dailyLimit > 0) dailyLimit else 100
         var streak = 0
         for (i in 0 until 90) {
             val k = dateKey(-i)
             val wasActive = prefs.getBoolean("active_$k", false)
-            if (!wasActive && i > 0) break
             val dayTotal = ShortPlatform.entries.sumOf { prefs.getInt("cnt_${it.id}_$k", 0) }
-            if (dayTotal <= cap) {
-                streak++
+            if (i == 0) {
+                if (dayTotal <= cap) streak++ else return 0
             } else {
-                break
+                if (wasActive && dayTotal <= cap) streak++ else break
             }
         }
-        return streak.coerceAtLeast(if (getTodayTotal() <= cap) 1 else 0)
+        return streak
     }
 
     fun getLast7Days(): List<DailyScrollRecord> {
@@ -236,7 +258,6 @@ class PrefsManager(context: Context) {
         ed.apply()
     }
 
-    // Offline Scroll Battles (Friends via Shareable Code + Built-in Challengers)
     fun getFriendBattles(): List<BattleRival> {
         val raw = prefs.getString("friends_raw_${dateKey()}", "") ?: ""
         val friends = mutableListOf<BattleRival>()
@@ -246,7 +267,7 @@ class PrefsManager(context: Context) {
                 if (parts.size >= 2) {
                     val name = parts[0]
                     val cnt = parts[1].toIntOrNull() ?: 0
-                    friends.add(BattleRival("f_$idx", name, "Friend Challenge", cnt, true))
+                    friends.add(BattleRival("f_$idx", name, "Friend", cnt, true))
                 }
             }
         }
@@ -258,7 +279,7 @@ class PrefsManager(context: Context) {
         if (cleanName.isEmpty()) return
         val existing = getFriendBattles().toMutableList()
         val idx = existing.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
-        val updatedItem = BattleRival("f_${existing.size}", cleanName, "Friend Challenge", count.coerceIn(0, 9999), true)
+        val updatedItem = BattleRival("f_${existing.size}", cleanName, "Friend", count.coerceIn(0, 9999), true)
         if (idx >= 0) existing[idx] = updatedItem else existing.add(0, updatedItem)
         val serialized = existing.joinToString(";;") { "${it.name}|${it.count}" }
         prefs.edit().putString("friends_raw_${dateKey()}", serialized).apply()
@@ -271,22 +292,22 @@ class PrefsManager(context: Context) {
     }
 
     fun getAllBattleRivals(): List<BattleRival> {
-        val builtIn = listOf(
-            BattleRival("bot_monk", "Zen Monk", "Hard Mode", 15, false),
-            BattleRival("bot_focus", "Study Ace", "Balanced", 35, false),
-            BattleRival("bot_avg", "Avg Scroller", "Easy Mode", 90, false)
+        val benchmarks = listOf(
+            BattleRival("b_low", "Light target", "Daily goal", 15, false),
+            BattleRival("b_mid", "Moderate", "Balanced", 35, false),
+            BattleRival("b_avg", "Average user", "Benchmark", 85, false)
         )
-        return getFriendBattles() + builtIn
+        return getFriendBattles() + benchmarks
     }
 
     fun generateMyBattleCode(): String {
         val cleanName = userDisplayName.replace(" ", "_").replace("|", "").replace(":", "").take(14)
-        return "BP1:$cleanName:${getTodayTotal()}:${computeBrainHealth()}"
+        return "BP2:$cleanName:${getTodayTotal()}:${computeBrainHealth()}"
     }
 
     fun importBattleCode(code: String): Boolean {
         val trimmed = code.trim()
-        if (!trimmed.startsWith("BP1:")) return false
+        if (!trimmed.startsWith("BP1:") && !trimmed.startsWith("BP2:")) return false
         val parts = trimmed.split(":")
         if (parts.size < 3) return false
         val name = parts[1].replace("_", " ").trim()
