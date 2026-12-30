@@ -63,9 +63,10 @@ class ScrollTrackerService : AccessibilityService() {
     private var consecutiveMisses: Int = 0
     private var consecutiveHits: Int = 0
 
-    // Non-starving throttle flag
+    // Non-starving throttle + close cooldown
     private var evalScheduled: Boolean = false
     private var lastEvalCompletedMs: Long = 0L
+    private var exitSuppressUntilMs: Long = 0L
 
     private var lastCountTimeMs: Long = 0L
     private var lastBlockTimeMs: Long = 0L
@@ -142,16 +143,18 @@ class ScrollTrackerService : AccessibilityService() {
         if (!::island.isInitialized) {
             island = BrainIslandOverlay(
                 context = this,
-                onExitFeedRequested = { performGlobalAction(GLOBAL_ACTION_BACK) },
+                onExitFeedRequested = { forceCloseShortFeed(activePlatform, activeAppPackage) },
                 onBlockPlatformRequested = {
-                    activePlatform?.let { prefs.setPlatformBlocked(it, true) }
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    val p = activePlatform
+                    val pkg = activeAppPackage
+                    p?.let { prefs.setPlatformBlocked(it, true) }
+                    forceCloseShortFeed(p, pkg)
                 }
             )
         }
         if (!::breakOverlay.isInitialized) {
             breakOverlay = BrainBreakOverlay(this) {
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                forceCloseShortFeed(activePlatform, activeAppPackage)
             }
         }
     }
@@ -160,8 +163,7 @@ class ScrollTrackerService : AccessibilityService() {
         super.onDestroy()
         isServiceRunning = false
         currentActiveFeed = "Idle"
-        mainHandler.removeCallbacks(evaluateRunnable)
-        mainHandler.removeCallbacks(scrollTickerRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         if (screenReceiverRegistered) {
             try {
                 unregisterReceiver(screenReceiver)
@@ -169,9 +171,124 @@ class ScrollTrackerService : AccessibilityService() {
             }
             screenReceiverRegistered = false
         }
-        if (::island.isInitialized) island.hide()
-        if (::breakOverlay.isInitialized) breakOverlay.dismiss()
+        if (::island.isInitialized) island.hideImmediate()
+        if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
         recordDiag("Service stopped")
+    }
+
+    // =========================================================================
+    // GUARANTEED MULTI-STAGE FEED CLOSER
+    // Fixes focus-stealing overlay race + single-Back failures on IG/YT/FB/Snap
+    // =========================================================================
+    private fun forceCloseShortFeed(platform: ShortPlatform?, targetPkg: String) {
+        val now = System.currentTimeMillis()
+        exitSuppressUntilMs = now + 2400L
+
+        // 1. Remove BOTH overlays synchronously right now so focus returns to the target app
+        if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
+        if (::island.isInitialized) island.hideImmediate()
+        exitShortFeedIfActive(hideIsland = false, reason = "close requested")
+
+        // Stage 1 (+110ms): Try tapping the app's own safe tab (Home/Chat) OR send Back
+        mainHandler.postDelayed({
+            val clickedSafeTab = if (platform != null && targetPkg.isNotEmpty()) {
+                tryClickSafeExitTab(platform, targetPkg)
+            } else {
+                false
+            }
+            if (clickedSafeTab) {
+                recordDiag("Close stage 1: tapped safe tab (${platform?.shortCode})")
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                recordDiag("Close stage 1: Back")
+            }
+
+            // Stage 2 (+380ms): Verify whether we actually left the short-video feed
+            mainHandler.postDelayed({
+                if (!isStillInsideShortFeed(platform, targetPkg)) {
+                    recordDiag("Closed cleanly (stage 1)")
+                    return@postDelayed
+                }
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                recordDiag("Close stage 2: Back")
+
+                // Stage 3 (+420ms): Guaranteed Home fallback if app still refuses to leave short feed
+                mainHandler.postDelayed({
+                    if (!isStillInsideShortFeed(platform, targetPkg)) {
+                        recordDiag("Closed cleanly (stage 2)")
+                        return@postDelayed
+                    }
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    recordDiag("Close stage 3: Home fallback")
+                }, 420L)
+            }, 380L)
+        }, 110L)
+    }
+
+    private fun isStillInsideShortFeed(platform: ShortPlatform?, targetPkg: String): Boolean {
+        if (platform == null || targetPkg.isEmpty()) return false
+        val root = findTargetAppRoot(targetPkg) ?: return false
+        val dm = resources.displayMetrics
+        val scan = when (platform) {
+            ShortPlatform.INSTAGRAM -> scanInstagramReels(root, dm.widthPixels, dm.heightPixels)
+            ShortPlatform.YOUTUBE -> scanYouTubeShorts(root, dm.widthPixels, dm.heightPixels)
+            ShortPlatform.FACEBOOK -> scanFacebookReels(root, dm.widthPixels, dm.heightPixels)
+            ShortPlatform.SNAPCHAT -> scanSnapchatSpotlight(root, dm.widthPixels, dm.heightPixels)
+        }
+        return scan.isShortFeed
+    }
+
+    // Safely switches to the app's Home / Chat tab so DMs & normal app stay open without Reels/Shorts
+    private fun tryClickSafeExitTab(platform: ShortPlatform, targetPkg: String): Boolean {
+        val root = findTargetAppRoot(targetPkg) ?: return false
+        val dm = resources.displayMetrics
+        val screenH = dm.heightPixels
+        val rect = Rect()
+
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < 400) {
+            val node = queue.removeFirst()
+            visited++
+            node.getBoundsInScreen(rect)
+            val id = node.viewIdResourceName ?: ""
+            val desc = node.contentDescription?.toString()?.trim() ?: ""
+            val text = node.text?.toString()?.trim() ?: ""
+
+            val inBottomBar = rect.top > screenH * 0.84f && rect.height() > 0 && node.isVisibleToUser
+            val inTopBack = rect.bottom < screenH * 0.16f && rect.left < dm.widthPixels * 0.25f && node.isVisibleToUser
+
+            val isTargetExitNode = when (platform) {
+                ShortPlatform.INSTAGRAM -> (inBottomBar && (id.contains("feed_tab", true) || desc.equals("Home", true) || text.equals("Home", true))) ||
+                    (inTopBack && (desc.contains("Back", true) || desc.contains("Navigate up", true)))
+                ShortPlatform.YOUTUBE -> (inBottomBar && (desc.equals("Home", true) || text.equals("Home", true))) ||
+                    (inTopBack && (desc.contains("Navigate up", true) || desc.contains("Back", true)))
+                ShortPlatform.FACEBOOK -> (inBottomBar && (desc.equals("Home", true) || desc.contains("News Feed", true))) ||
+                    (inTopBack && (desc.contains("Back", true) || desc.contains("Close", true)))
+                ShortPlatform.SNAPCHAT -> inBottomBar && (desc.equals("Chat", true) || text.equals("Chat", true) || desc.equals("Camera", true))
+            }
+
+            if (isTargetExitNode && !node.isSelected) {
+                var clickableNode: AccessibilityNodeInfo? = node
+                var hops = 0
+                while (clickableNode != null && !clickableNode.isClickable && hops < 4) {
+                    clickableNode = clickableNode.parent
+                    hops++
+                }
+                if (clickableNode != null && clickableNode.isClickable) {
+                    if (clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return true
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -181,21 +298,24 @@ class ScrollTrackerService : AccessibilityService() {
 
         val pkg = event.packageName?.toString() ?: return
 
-        // Ignore our own overlay windows unless MainActivity is visibly open
         if (pkg == this.packageName) {
             if (MainActivity.isForeground) {
                 exitShortFeedIfActive(hideIsland = true, reason = "app foreground")
-                breakOverlay.dismiss()
+                breakOverlay.dismissImmediate()
             }
             return
         }
 
-        // Ignore system shade, volume slider, and soft keyboards
         if (pkg == "com.android.systemui" ||
             pkg.contains("inputmethod", true) ||
             pkg.contains("keyboard", true) ||
             pkg.contains("honeyboard", true)
         ) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now < exitSuppressUntilMs) {
             return
         }
 
@@ -216,7 +336,6 @@ class ScrollTrackerService : AccessibilityService() {
         }
         activeAppPackage = pkg
 
-        val now = System.currentTimeMillis()
         val dm = resources.displayMetrics
 
         // 1. Inspect genuine full-screen vertical pager scroll events
@@ -227,7 +346,6 @@ class ScrollTrackerService : AccessibilityService() {
                 dy = abs(event.scrollDeltaY)
                 val dx = abs(event.scrollDeltaX)
                 if (dx > dy && dx > dm.widthPixels * 0.08f) {
-                    // Horizontal swipe (e.g. switching tabs or Stories) — ignore as reel scroll
                     scheduleEval(throttleMs = 260L, forceReset = false)
                     return
                 }
@@ -256,14 +374,12 @@ class ScrollTrackerService : AccessibilityService() {
                 } catch (_: Exception) {
                 }
             } else {
-                // Fallback when custom views pass null source
                 if (dy > dm.heightPixels * 0.07f || (event.fromIndex >= 0 && event.toIndex >= 0 && event.itemCount > 1)) {
                     isVerticalFullScreen = true
                 }
             }
 
             if (isVerticalFullScreen) {
-                // Reset scroll burst if gap > 750ms
                 if (now - lastScrollEventTimeMs > 750L) {
                     burstScrollDeltaY = 0
                 }
@@ -271,7 +387,6 @@ class ScrollTrackerService : AccessibilityService() {
                 lastPagerScrollMs = now
                 burstScrollDeltaY += dy
 
-                // Detect clean index transition (ignore horizontal/nested recycling resets)
                 val toIdx = event.toIndex
                 val fromIdx = event.fromIndex
                 val candidateIdx = when {
@@ -281,14 +396,11 @@ class ScrollTrackerService : AccessibilityService() {
                 }
                 if (candidateIdx >= 0 && event.itemCount != 1) {
                     if (lastPagerIndex != -1 && candidateIdx != lastPagerIndex) {
-                        if (candidateIdx > lastPagerIndex || (lastPagerIndex - candidateIdx) <= 1) {
-                            // Forward step or normal snap
-                            if (candidateIdx > lastPagerIndex) {
-                                pendingForwardAdvance = true
-                            }
+                        if (candidateIdx > lastPagerIndex) {
+                            pendingForwardAdvance = true
                         }
                         pendingSwipeConfirm = true
-                        recordDiag("${platform.shortCode} pager $lastPagerIndex->$candidateIdx dy=$burstScrollDeltaY")
+                        recordDiag("${platform.shortCode} pager $lastPagerIndex->$candidateIdx")
                     }
                     lastPagerIndex = candidateIdx
                 } else {
@@ -298,13 +410,12 @@ class ScrollTrackerService : AccessibilityService() {
                     }
                 }
 
-                // Schedule evaluation right after swipe settles — NOT endlessly pushed back!
                 scheduleEval(throttleMs = 310L, forceReset = true)
                 return
             }
         }
 
-        // 2. Non-starving throttle for window/content changes!
+        // 2. Non-starving throttle for window/content changes
         val desiredDelay = when {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> 180L
             !currentlyInShortFeed -> 260L
@@ -320,7 +431,7 @@ class ScrollTrackerService : AccessibilityService() {
             mainHandler.postDelayed(evaluateRunnable, throttleMs)
             return
         }
-        if (evalScheduled) return // NEVER starve an already-pending evaluation!
+        if (evalScheduled) return
         val elapsed = System.currentTimeMillis() - lastEvalCompletedMs
         val delay = (throttleMs - elapsed).coerceAtLeast(100L)
         evalScheduled = true
@@ -331,7 +442,6 @@ class ScrollTrackerService : AccessibilityService() {
         try {
             val allWindows = windows
             if (allWindows != null) {
-                // Prefer the focused application window matching targetPkg
                 for (win in allWindows) {
                     if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION && win.isFocused) {
                         val r = win.root
@@ -352,6 +462,8 @@ class ScrollTrackerService : AccessibilityService() {
     }
 
     private fun evaluateWindow() {
+        val now = System.currentTimeMillis()
+        if (now < exitSuppressUntilMs) return
         if (MainActivity.isForeground) {
             exitShortFeedIfActive(hideIsland = true, reason = "foreground")
             return
@@ -369,7 +481,6 @@ class ScrollTrackerService : AccessibilityService() {
             ShortPlatform.SNAPCHAT -> scanSnapchatSpotlight(root, screenW, screenH)
         }
 
-        // If a genuine comments/share sheet is open on top of a short video, pause counting without exiting
         if (scan.isOverlaySheetOpen && currentlyInShortFeed) {
             pendingForwardAdvance = false
             pendingSwipeConfirm = false
@@ -380,7 +491,6 @@ class ScrollTrackerService : AccessibilityService() {
         if (!scan.isShortFeed) {
             consecutiveHits = 0
             consecutiveMisses++
-            // Require 2 misses before closing the pill to avoid brief animation dropouts
             if (!currentlyInShortFeed || consecutiveMisses >= 2) {
                 exitShortFeedIfActive(hideIsland = true, reason = "feed closed (${platform.shortCode})")
             }
@@ -390,7 +500,6 @@ class ScrollTrackerService : AccessibilityService() {
         consecutiveMisses = 0
         consecutiveHits++
 
-        val now = System.currentTimeMillis()
         val limit = prefs.dailyLimit
         val totalToday = prefs.getTodayTotal()
         val isLimitReached = limit > 0 && totalToday >= limit && prefs.autoBlockAtLimit
@@ -398,7 +507,7 @@ class ScrollTrackerService : AccessibilityService() {
 
         if (isAllDay || isLimitReached) {
             exitShortFeedIfActive(hideIsland = true, reason = "blocked")
-            if (now - lastBlockTimeMs > 1400L) {
+            if (now - lastBlockTimeMs > 1600L) {
                 lastBlockTimeMs = now
                 prefs.incrementBlockedAttempts()
                 recordDiag("${platform.shortCode} blocked (${if (isAllDay) "all-day" else "limit"})")
@@ -423,7 +532,6 @@ class ScrollTrackerService : AccessibilityService() {
 
         val justEntered = !currentlyInShortFeed
         if (justEntered) {
-            // Confirm strong signal immediately OR require 2 consecutive weak hits
             if (!scan.strongConfidence && consecutiveHits < 2) {
                 scheduleEval(throttleMs = 200L, forceReset = false)
                 return
@@ -432,7 +540,7 @@ class ScrollTrackerService : AccessibilityService() {
             currentActiveFeed = "${platform.displayName} ${platform.feedLabel}"
             mainHandler.removeCallbacks(scrollTickerRunnable)
             mainHandler.postDelayed(scrollTickerRunnable, 1000L)
-            recordDiag("${platform.shortCode} entered (conf=${if (scan.strongConfidence) "high" else "med"})")
+            recordDiag("${platform.shortCode} entered")
         }
 
         val sens = prefs.sensitivity
@@ -457,7 +565,7 @@ class ScrollTrackerService : AccessibilityService() {
                     similarToLast &&
                     (now - lastExitFeedTimeMs < 20_000L)
                 shouldIncrement = !quickReturnSame
-                reason = if (shouldIncrement) "entry" else "quick return same"
+                reason = if (shouldIncrement) "entry" else "same video"
             }
             dwellOk && pendingForwardAdvance && !similarToLast && !alreadySeenRecently -> {
                 shouldIncrement = true
@@ -469,10 +577,9 @@ class ScrollTrackerService : AccessibilityService() {
             }
             dwellOk && !hasStrongFp && (pendingForwardAdvance || bigVerticalSwipe) -> {
                 shouldIncrement = true
-                reason = "swipe (no id)"
+                reason = "swipe"
             }
             dwellOk && hasStrongFp && scan.hasAuthorToken && !similarToLast && !alreadySeenRecently && (now - lastCountTimeMs >= 2600L) -> {
-                // Handles auto-play / next video without emitting TYPE_VIEW_SCROLLED
                 shouldIncrement = true
                 reason = "new author"
             }
@@ -497,7 +604,7 @@ class ScrollTrackerService : AccessibilityService() {
             val health = prefs.computeBrainHealth(newTotal)
             val sec = prefs.getTodayScrollSeconds()
 
-            recordDiag("${platform.shortCode} +1 ($reason) -> $pCount [id=${fp.take(22)}]")
+            recordDiag("${platform.shortCode} +1 ($reason) -> $pCount")
 
             if (prefs.dynamicIslandEnabled) {
                 island.showLiveCounter(
@@ -514,18 +621,17 @@ class ScrollTrackerService : AccessibilityService() {
 
             val breakStep = prefs.breakEveryNReels
             if (breakStep > 0 && newTotal > 0 && newTotal % breakStep == 0 && (limit == 0 || newTotal < limit)) {
+                val targetPkgCopy = activeAppPackage
                 breakOverlay.showScrollBreak(
                     todayCount = newTotal,
                     brainHealth = health,
                     onStopScrolling = {
-                        exitShortFeedIfActive(hideIsland = true, reason = "break exit")
-                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        forceCloseShortFeed(platform, targetPkgCopy)
                     },
                     onContinueScrolling = { }
                 )
             }
         } else {
-            // Prime baseline identity on initial frame without incrementing
             if (hasStrongFp && lastCountedId.isEmpty()) {
                 lastCountedId = fp
                 lastCountedPlatform = platform
@@ -553,11 +659,9 @@ class ScrollTrackerService : AccessibilityService() {
         }
     }
 
-    // Strips volatile counters, timestamps, and boilerplate UI strings so likes/views changing NEVER creates fake counts
     private fun normalizeIdentityToken(raw: String): String {
         if (raw.isBlank()) return ""
         var s = raw.lowercase(Locale.US)
-        // Strip leading phrases
         s = s.removePrefix("reel by ")
             .removePrefix("video by ")
             .removePrefix("profile picture of ")
@@ -565,7 +669,6 @@ class ScrollTrackerService : AccessibilityService() {
             .removePrefix("go to channel ")
             .removePrefix("original audio - ")
             .removePrefix("audio by ")
-        // Remove numbers, counts, punctuation, and relative times
         s = s.replace(Regex("\\b\\d+[.,]?\\d*[kmb]?\\b"), " ")
         s = s.replace(Regex("[^a-z@\\s]"), " ")
         s = s.replace(Regex("\\b(likes?|comments?|shares?|views?|followers?|following|follow|subscribe|subscribed|sponsored|more|see|less|ago|hours?|mins?|minutes?|days?|weeks?|original|audio|sound|remix|send|save|saved|like this video|along with|other people|view all|add a|write a|reply|tap|mute|unmute|shorts|reels|spotlight|promoted)\\b"), " ")
@@ -608,7 +711,6 @@ class ScrollTrackerService : AccessibilityService() {
         }
     }
 
-    // Geometric right-edge vertical icon column detector (immune to Litho/Compose ID obfuscation!)
     private fun countVerticallyAlignedRightActions(actionRects: List<Rect>, screenW: Int): Int {
         if (actionRects.size < 2) return actionRects.size
         val toleranceX = (screenW * 0.11f).toInt()
@@ -619,10 +721,7 @@ class ScrollTrackerService : AccessibilityService() {
             for (j in actionRects.indices) {
                 if (abs(actionRects[j].centerX() - refX) <= toleranceX) {
                     val cy = actionRects[j].centerY()
-                    // Require vertically distinct rows (avoid counting nested label + icon as 2)
-                    if (yPoints.none { abs(it - cy) < 38 }) {
-                        yPoints.add(cy)
-                    }
+                    if (yPoints.none { abs(it - cy) < 38 }) yPoints.add(cy)
                 }
             }
             if (yPoints.size > bestColumnCount) bestColumnCount = yPoints.size
@@ -640,9 +739,7 @@ class ScrollTrackerService : AccessibilityService() {
 
     private fun isCenterOnScreen(rect: Rect, screenW: Int, screenH: Int): Boolean {
         if (rect.width() <= 0 || rect.height() <= 0) return false
-        val cx = rect.centerX()
-        val cy = rect.centerY()
-        return cx in 0..screenW && cy in 0..screenH
+        return rect.centerX() in 0..screenW && rect.centerY() in 0..screenH
     }
 
     private fun isCompletelyOffScreen(rect: Rect, screenW: Int, screenH: Int): Boolean {
@@ -650,7 +747,6 @@ class ScrollTrackerService : AccessibilityService() {
         return rect.right < -24 || rect.left > screenW + 24 || rect.bottom < -24 || rect.top > screenH + 24
     }
 
-    // Accurate Comments/Share bottom sheet detector (never triggers on regular Comment icon buttons!)
     private fun isCommentsOrShareSheetVisible(
         cls: String,
         id: String,
@@ -659,11 +755,9 @@ class ScrollTrackerService : AccessibilityService() {
         screenW: Int,
         screenH: Int
     ): Boolean {
-        // Real composer input bar stretched horizontally near the bottom
         if (cls.contains("EditText", true) && rect.width() > screenW * 0.45f && rect.top > screenH * 0.40f) {
             return true
         }
-        // Real sheet header centered near upper-middle region (not the right-edge icon button!)
         val isHeaderBand = rect.top in (screenH * 0.08f).toInt()..(screenH * 0.62f).toInt()
         val isCenterHeader = rect.centerX() in (screenW * 0.25f).toInt()..(screenW * 0.75f).toInt()
         if (isHeaderBand && isCenterHeader) {
@@ -675,7 +769,6 @@ class ScrollTrackerService : AccessibilityService() {
                 return true
             }
         }
-        // Explicitly named composer / comments sheet panel occupying wide area
         if ((id.contains("comment_composer", true) || id.contains("engagement_panel_wrapper", true)) &&
             rect.width() > screenW * 0.6f && rect.height() > screenH * 0.22f
         ) {
@@ -713,11 +806,8 @@ class ScrollTrackerService : AccessibilityService() {
             val cls = node.className?.toString() ?: ""
 
             if (onScreen) {
-                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) {
-                    overlayOpen = true
-                }
+                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) overlayOpen = true
 
-                // Home feed guard: "Your story" tray or stories recycler near top
                 if (rect.top < screenH * 0.26f &&
                     (text.equals("Your story", true) || desc.contains("Your story", true) || id.contains("reel_tray", true))
                 ) {
@@ -753,11 +843,8 @@ class ScrollTrackerService : AccessibilityService() {
                 val inLower = rect.top > screenH * 0.56f && rect.bottom < screenH * 0.94f && rect.left < screenW * 0.78f
                 if (inLower) {
                     if (author.isEmpty()) {
-                        if (id.contains("clips_author_username", true) && text.isNotBlank()) {
-                            author = normalizeIdentityToken(text)
-                        } else if (desc.startsWith("Reel by", true) || desc.startsWith("Profile picture of", true)) {
-                            author = normalizeIdentityToken(desc)
-                        }
+                        if (id.contains("clips_author_username", true) && text.isNotBlank()) author = normalizeIdentityToken(text)
+                        else if (desc.startsWith("Reel by", true) || desc.startsWith("Profile picture of", true)) author = normalizeIdentityToken(desc)
                     }
                     if (audio.isEmpty() && (desc.contains("Audio", true) || text.contains("Original audio", true))) {
                         audio = normalizeIdentityToken(if (desc.isNotEmpty()) desc else text)
@@ -808,9 +895,7 @@ class ScrollTrackerService : AccessibilityService() {
             val cls = node.className?.toString() ?: ""
 
             if (onScreen) {
-                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) {
-                    overlayOpen = true
-                }
+                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) overlayOpen = true
 
                 if (id.contains("reel_player_page_container", true) ||
                     id.contains("reel_watch_fragment_root", true) ||
@@ -827,11 +912,9 @@ class ScrollTrackerService : AccessibilityService() {
                 if (id.contains("watch_while_time_bar", true) || id.contains("next_gen_watch_layout", true)) {
                     regularPlayer = true
                 }
-
                 if (rect.top < screenH * 0.22f && id.contains("chip_cloud", true)) {
                     homeChipBar = true
                 }
-
                 if (rect.top > screenH * 0.84f &&
                     (desc.equals("Shorts", true) || text.equals("Shorts", true)) && node.isSelected
                 ) {
@@ -853,11 +936,8 @@ class ScrollTrackerService : AccessibilityService() {
                 val inLower = rect.top > screenH * 0.56f && rect.bottom < screenH * 0.93f && rect.left < screenW * 0.80f
                 if (inLower) {
                     if (handle.isEmpty()) {
-                        if (text.startsWith("@") && text.length > 2) {
-                            handle = normalizeIdentityToken(text)
-                        } else if (desc.startsWith("Subscribe to ", true) || desc.startsWith("Go to channel ", true)) {
-                            handle = normalizeIdentityToken(desc)
-                        }
+                        if (text.startsWith("@") && text.length > 2) handle = normalizeIdentityToken(text)
+                        else if (desc.startsWith("Subscribe to ", true) || desc.startsWith("Go to channel ", true)) handle = normalizeIdentityToken(desc)
                     }
                     if (title.isEmpty() && text.length >= 6 && !text.startsWith("@")) {
                         val cleaned = normalizeIdentityToken(text)
@@ -905,11 +985,8 @@ class ScrollTrackerService : AccessibilityService() {
             val cls = node.className?.toString() ?: ""
 
             if (onScreen) {
-                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) {
-                    overlayOpen = true
-                }
+                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) overlayOpen = true
 
-                // Home feed guard: "What's on your mind?" composer
                 if (rect.top < screenH * 0.35f && (text.contains("on your mind", true) || desc.contains("Create post", true))) {
                     hasHomeComposer = true
                 }
@@ -989,9 +1066,8 @@ class ScrollTrackerService : AccessibilityService() {
                 ) {
                     isCameraOrChat = true
                 }
-                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) {
-                    overlayOpen = true
-                }
+                if (isCommentsOrShareSheetVisible(cls, id, text, rect, screenW, screenH)) overlayOpen = true
+
                 if (id.contains("spotlight", true) ||
                     id.contains("opera_view_pager", true) ||
                     id.contains("spotlight_chrome", true) ||
@@ -1036,9 +1112,8 @@ class ScrollTrackerService : AccessibilityService() {
     override fun onInterrupt() {
         isServiceRunning = false
         currentActiveFeed = "Idle"
-        mainHandler.removeCallbacks(evaluateRunnable)
-        mainHandler.removeCallbacks(scrollTickerRunnable)
-        if (::island.isInitialized) island.hide()
-        if (::breakOverlay.isInitialized) breakOverlay.dismiss()
+        mainHandler.removeCallbacksAndMessages(null)
+        if (::island.isInitialized) island.hideImmediate()
+        if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
     }
 }

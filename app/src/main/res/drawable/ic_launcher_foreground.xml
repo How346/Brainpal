@@ -4,22 +4,19 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Precision Outer Ring -->
     <path
-        android:strokeColor="#3A3F4B"
-        android:strokeWidth="3.2"
+        android:strokeColor="#2A2E38"
+        android:strokeWidth="3.5"
         android:pathData="M54,28a26,26 0,1 1,0 52a26,26 0,1 1,0 -52" />
-    <!-- Active Arc Segment -->
     <path
-        android:strokeColor="#52B788"
-        android:strokeWidth="3.6"
+        android:strokeColor="#F4F5F7"
+        android:strokeWidth="3.8"
         android:strokeLineCap="round"
-        android:pathData="M54,28A26,26 0,0 1,78.5 63" />
-    <!-- Crisp Pulse Line -->
+        android:pathData="M54,28A26,26 0,0 1,79 61" />
     <path
-        android:strokeColor="#F2F3F5"
-        android:strokeWidth="3.6"
+        android:strokeColor="#4EA87E"
+        android:strokeWidth="3.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M34,54 L44,54 L49,42 L56,66 L61,51 L65,54 L74,54" />
+        android:pathData="M35,54 L44,54 L49,43 L56,65 L61,51 L65,54 L73,54" />
 </vector>

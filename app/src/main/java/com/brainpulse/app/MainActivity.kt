@@ -13,10 +13,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,20 +23,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,22 +59,24 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-// Restrained Neutral Graphite Palette (Opal / Apple Health / Linear aesthetic)
-private val BgCanvas = Color(0xFF0D0E11)
-private val SurfaceCard = Color(0xFF15171C)
-private val SurfaceMuted = Color(0xFF1D2027)
-private val BorderHairline = Color(0xFF262A33)
-private val NavBg = Color(0xFF111318)
+// True Tonal Dark Palette — Depth via surface contrast, not heavy borders
+private val BgTrueDark = Color(0xFF090A0C)
+private val SurfaceTonal = Color(0xFF14161B)
+private val SurfaceSubtle = Color(0xFF1C1F26)
+private val DividerLine = Color(0xFF21242C)
+private val NavSurface = Color(0xFF0E1014)
 
-private val InkPrimary = Color(0xFFF2F3F5)
-private val InkSecondary = Color(0xFF9399A6)
-private val InkTertiary = Color(0xFF606775)
+private val TextPrimary = Color(0xFFF4F5F7)
+private val TextSecondary = Color(0xFF8B919E)
+private val TextMuted = Color(0xFF5A606D)
 
-private val Sage = Color(0xFF52B788)
-private val Ochre = Color(0xFFD4A359)
-private val Terracotta = Color(0xFFD9625C)
+private val StatusGreen = Color(0xFF4EA87E)
+private val StatusAmber = Color(0xFFD4A359)
+private val StatusRed = Color(0xFFD65A54)
 
 enum class BpTab(val label: String, val iconActive: ImageVector, val iconIdle: ImageVector) {
     TODAY("Today", Icons.Filled.DonutLarge, Icons.Outlined.DonutLarge),
@@ -117,21 +117,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = InkPrimary,
-                    secondary = InkSecondary,
-                    background = BgCanvas,
-                    surface = SurfaceCard,
-                    onPrimary = BgCanvas,
-                    onBackground = InkPrimary,
-                    onSurface = InkPrimary
+                    primary = TextPrimary,
+                    secondary = TextSecondary,
+                    background = BgTrueDark,
+                    surface = SurfaceTonal,
+                    onPrimary = BgTrueDark,
+                    onBackground = TextPrimary,
+                    onSurface = TextPrimary
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = BgCanvas) {
+                Surface(modifier = Modifier.fillMaxSize(), color = BgTrueDark) {
                     BrainPulseApp()
                 }
             }
         }
     }
+}
+
+fun todayDateHeader(): String {
+    return SimpleDateFormat("EEEE, MMM d", Locale.US).format(Date()).uppercase(Locale.US)
 }
 
 fun formatMinSec(seconds: Int): String {
@@ -142,7 +146,6 @@ fun formatMinSec(seconds: Int): String {
 
 fun isTrackerServiceEnabled(context: Context): Boolean {
     if (ScrollTrackerService.isServiceRunning) return true
-
     try {
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         val list = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
@@ -154,7 +157,6 @@ fun isTrackerServiceEnabled(context: Context): Boolean {
         }
     } catch (_: Exception) {
     }
-
     val comp = ComponentName(context, ScrollTrackerService::class.java)
     val full = comp.flattenToString()
     val short = comp.flattenToShortString()
@@ -162,7 +164,6 @@ fun isTrackerServiceEnabled(context: Context): Boolean {
         context.contentResolver,
         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
     ) ?: return false
-
     val splitter = TextUtils.SimpleStringSplitter(':')
     splitter.setString(enabled)
     while (splitter.hasNext()) {
@@ -185,6 +186,7 @@ fun BrainPulseApp() {
 
     var currentTab by remember { mutableStateOf(BpTab.TODAY) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var selectedPlatformDialog by remember { mutableStateOf<ShortPlatform?>(null) }
 
     var serviceEnabled by remember { mutableStateOf(isTrackerServiceEnabled(context)) }
     var overlayEnabled by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -246,6 +248,95 @@ fun BrainPulseApp() {
         }
     }
 
+    // Platform detail & manual calibration sheet dialog
+    selectedPlatformDialog?.let { p ->
+        val cnt = platformCounts[p] ?: 0
+        val trk = trackedMap[p] ?: true
+        val blk = blockedMap[p] ?: false
+        Dialog(onDismissRequest = { selectedPlatformDialog = null }) {
+            Surface(shape = RoundedCornerShape(20.dp), color = SurfaceTonal) {
+                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(
+                                painter = painterResource(id = platformIconRes(p)),
+                                contentDescription = p.displayName,
+                                modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("${p.displayName} ${p.feedLabel}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        }
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp).clickable { selectedPlatformDialog = null }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceSubtle)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Today's count", fontSize = 13.5.sp, color = TextSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(SurfaceTonal)
+                                    .clickable {
+                                        prefs.adjustTodayCount(p, -1)
+                                        refreshState()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Decrease", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                            }
+                            Text(
+                                text = "$cnt",
+                                style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, fontFeatureSettings = "tnum")
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(SurfaceTonal)
+                                    .clickable {
+                                        prefs.adjustTodayCount(p, +1)
+                                        refreshState()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Increase", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = DividerLine)
+
+                    InlineSwitchRow("Count short videos", trk) {
+                        prefs.setPlatformTracked(p, it)
+                        trackedMap = ShortPlatform.entries.associateWith { item -> prefs.isPlatformTracked(item) }
+                    }
+                    InlineSwitchRow("Block feed today", blk) {
+                        prefs.setPlatformBlocked(p, it)
+                        blockedMap = ShortPlatform.entries.associateWith { item -> prefs.isPlatformBlocked(item) }
+                    }
+                }
+            }
+        }
+    }
+
     if (showDiagnostics) {
         DiagnosticsDialog(
             serviceEnabled = serviceEnabled,
@@ -262,24 +353,19 @@ fun BrainPulseApp() {
                 ScrollTrackerService.clearDiagLogs()
                 diagLogs = emptyList()
             },
-            onAdjustPlatform = { p, delta ->
-                prefs.adjustTodayCount(p, delta)
-                refreshState()
-            },
-            platformCounts = platformCounts,
             onDismiss = { showDiagnostics = false }
         )
     }
 
     Scaffold(
-        containerColor = BgCanvas,
+        containerColor = BgTrueDark,
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(NavBg)) {
-                HorizontalDivider(thickness = 1.dp, color = BorderHairline)
+            Column(modifier = Modifier.fillMaxWidth().background(NavSurface)) {
+                HorizontalDivider(thickness = 0.5.dp, color = DividerLine)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                        .padding(top = 8.dp, bottom = 10.dp, start = 8.dp, end = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -296,15 +382,15 @@ fun BrainPulseApp() {
                             Icon(
                                 imageVector = if (selected) tab.iconActive else tab.iconIdle,
                                 contentDescription = tab.label,
-                                tint = if (selected) InkPrimary else InkTertiary,
-                                modifier = Modifier.size(22.dp)
+                                tint = if (selected) TextPrimary else TextMuted,
+                                modifier = Modifier.size(21.dp)
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = tab.label,
                                 fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) InkPrimary else InkTertiary
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = if (selected) TextPrimary else TextMuted
                             )
                         }
                     }
@@ -315,7 +401,7 @@ fun BrainPulseApp() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BgCanvas)
+                .background(BgTrueDark)
                 .padding(innerPadding)
         ) {
             when (currentTab) {
@@ -328,6 +414,8 @@ fun BrainPulseApp() {
                     scrollSeconds = scrollSeconds,
                     streakDays = streakDays,
                     platformCounts = platformCounts,
+                    trackedMap = trackedMap,
+                    blockedMap = blockedMap,
                     onRequestAccessibility = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
@@ -339,10 +427,7 @@ fun BrainPulseApp() {
                         context.startActivity(intent)
                     },
                     onOpenDiagnostics = { showDiagnostics = true },
-                    onAdjustPlatform = { p, delta ->
-                        prefs.adjustTodayCount(p, delta)
-                        refreshState()
-                    }
+                    onSelectPlatform = { selectedPlatformDialog = it }
                 )
 
                 BpTab.LIMITS -> LimitsTab(
@@ -384,13 +469,13 @@ fun BrainPulseApp() {
                     onTestIsland = {
                         if (overlayEnabled) {
                             previewIsland.showLiveCounter(
-                                feedLabel = "Spotlight",
-                                platformCount = maxOf(platformCounts[ShortPlatform.SNAPCHAT] ?: 0, 4),
+                                feedLabel = "Reels",
+                                platformCount = maxOf(platformCounts[ShortPlatform.INSTAGRAM] ?: 0, 4),
                                 totalCount = maxOf(totalToday, 12),
                                 dailyLimit = dailyLimit,
                                 brainHealth = prefs.computeBrainHealth(maxOf(totalToday, 12)),
                                 scrollSeconds = maxOf(scrollSeconds, 185),
-                                accentHex = ShortPlatform.SNAPCHAT.accentHex,
+                                accentHex = ShortPlatform.INSTAGRAM.accentHex,
                                 animateIncrement = true,
                                 autoHideAfterMs = 4000L
                             )
@@ -402,14 +487,7 @@ fun BrainPulseApp() {
                             context.startActivity(intent)
                         }
                     },
-                    onToggleTracked = { p, en ->
-                        prefs.setPlatformTracked(p, en)
-                        trackedMap = ShortPlatform.entries.associateWith { prefs.isPlatformTracked(it) }
-                    },
-                    onTogglePlatformBlock = { p, blk ->
-                        prefs.setPlatformBlocked(p, blk)
-                        blockedMap = ShortPlatform.entries.associateWith { prefs.isPlatformBlocked(it) }
-                    },
+                    onSelectPlatform = { selectedPlatformDialog = it },
                     onOpenDiagnostics = { showDiagnostics = true }
                 )
 
@@ -419,10 +497,6 @@ fun BrainPulseApp() {
                     myHealth = brainHealth,
                     rivals = rivals,
                     myBattleCode = prefs.generateMyBattleCode(),
-                    onUpdateUserName = {
-                        userName = it
-                        prefs.userDisplayName = it
-                    },
                     onImportCode = { code ->
                         val ok = prefs.importBattleCode(code)
                         if (ok) {
@@ -451,7 +525,6 @@ fun BrainPulseApp() {
                 )
 
                 BpTab.INSIGHTS -> InsightsTab(
-                    totalToday = totalToday,
                     scrollSeconds = scrollSeconds,
                     blockedAttempts = blockedAttempts,
                     streakDays = streakDays,
@@ -468,25 +541,46 @@ fun BrainPulseApp() {
 }
 
 @Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = InkSecondary,
-        modifier = modifier.padding(start = 4.dp, bottom = 6.dp)
+fun TonalGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceTonal),
+        content = content
     )
 }
 
 @Composable
-fun QuietCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderHairline)
+fun GroupCaption(text: String) {
+    Text(
+        text = text,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = TextSecondary,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+fun InlineSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        Text(label, fontSize = 14.sp, color = TextPrimary)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = BgTrueDark,
+                checkedTrackColor = TextPrimary,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = SurfaceSubtle,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 
@@ -500,232 +594,249 @@ fun TodayTab(
     scrollSeconds: Int,
     streakDays: Int,
     platformCounts: Map<ShortPlatform, Int>,
+    trackedMap: Map<ShortPlatform, Boolean>,
+    blockedMap: Map<ShortPlatform, Boolean>,
     onRequestAccessibility: () -> Unit,
     onRequestOverlay: () -> Unit,
     onOpenDiagnostics: () -> Unit,
-    onAdjustPlatform: (ShortPlatform, Int) -> Unit
+    onSelectPlatform: (ShortPlatform) -> Unit
 ) {
-    var previewing by remember { mutableStateOf(false) }
-    var simulated by remember { mutableStateOf(totalToday) }
-
-    val shownCount = if (previewing) simulated else totalToday
-    val shownHealth = if (previewing) {
-        val ceiling = if (dailyLimit > 0) maxOf(dailyLimit * 2, 100) else 200
-        (100f * (1f - shownCount.toFloat() / ceiling.toFloat())).toInt().coerceIn(0, 100)
-    } else brainHealth
-
-    val stage = getBrainStage(shownCount, dailyLimit)
-    val thumbMeters = String.format(Locale.US, "%.1f m", totalToday * 0.14f)
+    val limitRatio = if (dailyLimit > 0) (totalToday.toFloat() / dailyLimit.toFloat()).coerceIn(0f, 1f) else 0f
+    val statusColor = when {
+        dailyLimit > 0 && totalToday >= dailyLimit -> StatusRed
+        dailyLimit > 0 && limitRatio >= 0.75f -> StatusAmber
+        else -> StatusGreen
+    }
+    val remaining = if (dailyLimit > 0) (dailyLimit - totalToday).coerceAtLeast(0) else 0
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(top = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Editorial Top Bar
+        // Editorial Date Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Today",
+                        text = todayDateHeader(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextMuted,
+                        letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = "Summary",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = InkPrimary,
-                        letterSpacing = (-0.6).sp
+                        color = TextPrimary,
+                        letterSpacing = (-0.7).sp
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (serviceEnabled) Sage else Terracotta)
-                        )
-                        Text(
-                            text = if (serviceEnabled) "Tracking active" else "Tracking paused",
-                            fontSize = 13.sp,
-                            color = InkSecondary
-                        )
-                    }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .border(1.dp, BorderHairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_flame_streak),
                             contentDescription = "Streak",
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "${streakDays}d",
-                            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, fontFeatureSettings = "tnum")
+                            style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = TextPrimary, fontFeatureSettings = "tnum")
                         )
                     }
 
-                    Box(
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Detection log",
+                        tint = TextSecondary,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .border(1.dp, BorderHairline, RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenDiagnostics),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.BugReport,
-                            contentDescription = "Detection log",
-                            tint = InkSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                            .size(21.dp)
+                            .clickable(onClick = onOpenDiagnostics)
+                    )
                 }
             }
         }
 
-        // Permissions Banner (clean grouped list, hidden once granted)
+        // Permissions notice (only if needed)
         if (!serviceEnabled || !overlayEnabled) {
             item {
-                QuietCard {
+                TonalGroup {
                     if (!serviceEnabled) {
-                        PermissionItemRow(
-                            title = "Enable Accessibility service",
-                            subtitle = "Required to detect Reels, Shorts, and Spotlight",
-                            onClick = onRequestAccessibility
-                        )
+                        PermissionRow("Enable Accessibility service", "Required to detect and close short-video feeds", onRequestAccessibility)
                     }
                     if (!serviceEnabled && !overlayEnabled) {
-                        HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(horizontal = 16.dp))
+                        HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                     if (!overlayEnabled) {
-                        PermissionItemRow(
-                            title = "Allow floating overlay",
-                            subtitle = "Shows the live counter pill over short-video feeds",
-                            onClick = onRequestOverlay
-                        )
+                        PermissionRow("Allow display over apps", "Required for the live floating counter pill", onRequestOverlay)
                     }
                 }
             }
         }
 
-        // Main Precision Dial Card
+        // Open Canvas Typographic Hero (Apple Screen Time / Linear style — NO boxed card clutter!)
         item {
-            QuietCard {
-                Column(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = "$totalToday",
+                            style = TextStyle(
+                                fontSize = 68.sp,
+                                fontWeight = FontWeight.Light,
+                                color = TextPrimary,
+                                letterSpacing = (-2.5).sp,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                        Text(
+                            text = when {
+                                dailyLimit == 0 -> "short videos watched today"
+                                totalToday >= dailyLimit -> "daily limit of $dailyLimit reached"
+                                else -> "$remaining left of $dailyLimit daily limit"
+                            },
+                            fontSize = 13.5.sp,
+                            color = if (dailyLimit > 0 && totalToday >= dailyLimit) StatusRed else TextSecondary
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (serviceEnabled) StatusGreen else StatusRed)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (serviceEnabled) "Active" else "Off",
+                            fontSize = 12.5.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Proportional Multi-Platform Bar (like iOS Storage / Screen Time)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(SurfaceSubtle),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(stage.accentColor)
-                            )
-                            Spacer(modifier = Modifier.width(7.dp))
-                            Text(
-                                text = stage.title,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = InkPrimary
-                            )
-                        }
-                        Text(
-                            text = if (previewing) "Done" else "Simulate",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = InkSecondary,
-                            modifier = Modifier.clickable {
-                                previewing = !previewing
-                                if (previewing) simulated = maxOf(totalToday, (dailyLimit * 1.1f).toInt())
+                    if (totalToday > 0) {
+                        val denom = if (dailyLimit > 0) maxOf(dailyLimit, totalToday).toFloat() else totalToday.toFloat()
+                        ShortPlatform.entries.forEach { p ->
+                            val c = platformCounts[p] ?: 0
+                            if (c > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight((c.toFloat() / denom).coerceAtLeast(0.02f))
+                                        .fillMaxHeight()
+                                        .background(Color(p.accentLong))
+                                )
                             }
-                        )
+                        }
+                        val unused = (denom - totalToday.toFloat()) / denom
+                        if (unused > 0.01f) {
+                            Spacer(modifier = Modifier.weight(unused))
+                        }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                    BrainHealthRingHero(
-                        reelCount = shownCount,
-                        dailyLimit = dailyLimit,
-                        brainHealth = shownHealth,
-                        size = 230.dp
-                    )
-
-                    Text(
-                        text = stage.subtitle,
-                        fontSize = 13.sp,
-                        color = InkSecondary
-                    )
-
-                    if (previewing) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Slider(
-                            value = simulated.toFloat(),
-                            onValueChange = { simulated = it.toInt() },
-                            valueRange = 0f..200f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = InkPrimary,
-                                activeTrackColor = stage.accentColor,
-                                inactiveTrackColor = SurfaceMuted
-                            )
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-                    HorizontalDivider(color = BorderHairline)
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        DialFooterMetric("Scroll time", formatMinSec(scrollSeconds), Modifier.weight(1f))
-                        DialFooterMetric("Distance", thumbMeters, Modifier.weight(1f))
-                        DialFooterMetric("Focus reserve", "$brainHealth%", Modifier.weight(1f))
-                    }
+                // Clean 3-column inline telemetry with hairline separators
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceTonal)
+                        .padding(vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InlineMetric("Time spent", formatMinSec(scrollSeconds), TextPrimary, Modifier.weight(1f))
+                    Box(modifier = Modifier.width(0.5.dp).height(28.dp).background(DividerLine))
+                    InlineMetric("Focus health", "$brainHealth%", statusColor, Modifier.weight(1f))
+                    Box(modifier = Modifier.width(0.5.dp).height(28.dp).background(DividerLine))
+                    InlineMetric("Distance", String.format(Locale.US, "%.1f m", totalToday * 0.14f), TextPrimary, Modifier.weight(1f))
                 }
             }
         }
 
-        // Clean Grouped Platform Breakdown List
+        // Clean Platform List (Tap any row for manual edit / track / block)
         item {
             Column {
-                SectionHeader("By platform")
-                QuietCard {
+                GroupCaption("Platforms")
+                TonalGroup {
                     ShortPlatform.entries.forEachIndexed { index, platform ->
                         val count = platformCounts[platform] ?: 0
-                        val share = if (totalToday > 0) (count.toFloat() / totalToday.toFloat()).coerceIn(0f, 1f) else 0f
-                        PlatformRow(
-                            platform = platform,
-                            count = count,
-                            share = share,
-                            onDecrement = { onAdjustPlatform(platform, -1) },
-                            onIncrement = { onAdjustPlatform(platform, +1) }
-                        )
+                        val tracked = trackedMap[platform] ?: true
+                        val blocked = blockedMap[platform] ?: false
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPlatform(platform) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = platformIconRes(platform)),
+                                contentDescription = platform.displayName,
+                                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${platform.displayName} ${platform.feedLabel}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        blocked -> "Blocked today"
+                                        !tracked -> "Paused"
+                                        else -> "Tracking"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = when {
+                                        blocked -> StatusRed
+                                        !tracked -> TextMuted
+                                        else -> TextSecondary
+                                    }
+                                )
+                            }
+                            Text(
+                                text = "$count",
+                                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium, color = TextPrimary, fontFeatureSettings = "tnum")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                        }
+
                         if (index < ShortPlatform.entries.lastIndex) {
-                            HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(start = 58.dp, end = 16.dp))
+                            HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(start = 58.dp, end = 16.dp))
                         }
                     }
                 }
@@ -735,7 +846,7 @@ fun TodayTab(
 }
 
 @Composable
-fun PermissionItemRow(title: String, subtitle: String, onClick: () -> Unit) {
+fun PermissionRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -743,100 +854,26 @@ fun PermissionItemRow(title: String, subtitle: String, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(Ochre)
-        )
+        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(StatusAmber))
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
-            Text(subtitle, fontSize = 12.sp, color = InkSecondary)
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+            Text(subtitle, fontSize = 12.sp, color = TextSecondary)
         }
-        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = InkTertiary, modifier = Modifier.size(18.dp))
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
     }
 }
 
 @Composable
-fun DialFooterMetric(label: String, value: String, modifier: Modifier = Modifier) {
+fun InlineMetric(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
-            style = TextStyle(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, fontFeatureSettings = "tnum"),
+            style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = valueColor, fontFeatureSettings = "tnum"),
             maxLines = 1
         )
         Spacer(modifier = Modifier.height(2.dp))
-        Text(text = label, fontSize = 11.5.sp, color = InkSecondary, maxLines = 1)
-    }
-}
-
-@Composable
-fun PlatformRow(
-    platform: ShortPlatform,
-    count: Int,
-    share: Float,
-    onDecrement: () -> Unit,
-    onIncrement: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Image(
-            painter = painterResource(id = platformIconRes(platform)),
-            contentDescription = platform.displayName,
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(7.dp))
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "${platform.displayName} ${platform.feedLabel}",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = InkPrimary
-            )
-            Spacer(modifier = Modifier.height(5.dp))
-            LinearProgressIndicator(
-                progress = { if (count > 0) share.coerceAtLeast(0.05f) else 0f },
-                modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = Color(platform.accentLong),
-                trackColor = SurfaceMuted
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "$count",
-                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, fontFeatureSettings = "tnum")
-            )
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(SurfaceMuted)
-                    .clickable(onClick = onDecrement),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Remove, contentDescription = "Minus 1", tint = InkSecondary, modifier = Modifier.size(13.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(SurfaceMuted)
-                    .clickable(onClick = onIncrement),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Plus 1", tint = InkSecondary, modifier = Modifier.size(13.dp))
-            }
-        }
+        Text(text = label, fontSize = 11.5.sp, color = TextSecondary, maxLines = 1)
     }
 }
 
@@ -859,135 +896,93 @@ fun LimitsTab(
     onToggleIsland: (Boolean) -> Unit,
     onChangeOffset: (Int) -> Unit,
     onTestIsland: () -> Unit,
-    onToggleTracked: (ShortPlatform, Boolean) -> Unit,
-    onTogglePlatformBlock: (ShortPlatform, Boolean) -> Unit,
+    onSelectPlatform: (ShortPlatform) -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 26.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(top = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
-            Column {
-                Text("Limits", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, letterSpacing = (-0.6).sp)
-                Text("Short-video caps without locking messages or normal feeds.", fontSize = 13.sp, color = InkSecondary)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Limits", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, letterSpacing = (-0.7).sp)
+                Text("Closes short-video feeds while keeping messages open.", fontSize = 13.sp, color = TextSecondary)
             }
         }
 
-        // Daily Cap Section
+        // Daily Quota Group
         item {
             Column {
-                SectionHeader("Daily quota")
-                QuietCard {
+                GroupCaption("Daily quota")
+                TonalGroup {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Short videos per day", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Videos per day", fontSize = 14.5.sp, color = TextPrimary)
                             Text(
-                                text = if (dailyLimit == 0) "No limit" else "$totalToday / $dailyLimit",
-                                style = TextStyle(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (dailyLimit > 0 && totalToday >= dailyLimit) Terracotta else InkPrimary,
-                                    fontFeatureSettings = "tnum"
-                                )
+                                text = if (dailyLimit == 0) "Off" else "$totalToday / $dailyLimit",
+                                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (dailyLimit > 0 && totalToday >= dailyLimit) StatusRed else TextSecondary, fontFeatureSettings = "tnum")
                             )
                         }
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(15, 30, 50, 75, 100, 0).forEach { cap ->
-                                val selected = dailyLimit == cap
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) InkPrimary else SurfaceMuted)
-                                        .clickable { onChangeLimit(cap) }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (cap == 0) "Off" else "$cap",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) BgCanvas else InkSecondary
-                                    )
-                                }
-                            }
-                        }
+                        SegmentedPicker(
+                            options = listOf(15, 30, 50, 75, 100, 0),
+                            selected = dailyLimit,
+                            labelFor = { if (it == 0) "Off" else "$it" },
+                            onSelect = onChangeLimit
+                        )
                     }
-
-                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsSwitchRow("Auto-block at limit", "Exits short-video feeds once cap is hit", autoBlockAtLimit, onToggleAutoBlock)
-                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsSwitchRow("Block all short feeds today", "Enforces an immediate break across all four apps", blockAllDay, onToggleAllDay)
+                    HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsRowSwitch("Close feed at daily limit", "Shows limit screen and exits short feed", autoBlockAtLimit, onToggleAutoBlock)
+                    HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsRowSwitch("Block all short feeds today", "Immediately closes Reels, Shorts, and Spotlight", blockAllDay, onToggleAllDay)
                 }
             }
         }
 
-        // Periodic Check-in Breaks
+        // Pacing Check-ins
         item {
             Column {
-                SectionHeader("Pacing check-ins")
-                QuietCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Pause for 5 seconds every N videos", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0, 10, 15, 25, 40).forEach { step ->
-                                val selected = breakEveryN == step
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) InkPrimary else SurfaceMuted)
-                                        .clickable { onChangeBreakStep(step) }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (step == 0) "Off" else "$step",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) BgCanvas else InkSecondary
-                                    )
-                                }
-                            }
-                        }
+                GroupCaption("Pacing check-ins")
+                TonalGroup {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Pause every N videos", fontSize = 14.5.sp, color = TextPrimary)
+                        SegmentedPicker(
+                            options = listOf(0, 10, 15, 25, 40),
+                            selected = breakEveryN,
+                            labelFor = { if (it == 0) "Off" else "$it" },
+                            onSelect = onChangeBreakStep
+                        )
                     }
                 }
             }
         }
 
-        // Floating Overlay Pill Settings
+        // Floating Counter Pill
         item {
             Column {
-                SectionHeader("Floating counter pill")
-                QuietCard {
-                    SettingsSwitchRow("Show on short feeds", "Appears automatically at top of screen", dynamicIslandOn, onToggleIsland)
-                    HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(horizontal = 16.dp))
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                GroupCaption("Floating counter pill")
+                TonalGroup {
+                    SettingsRowSwitch("Show on short feeds", "Appears automatically at top of screen", dynamicIslandOn, onToggleIsland)
+                    HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Top notch offset (${islandOffsetDp}dp)", fontSize = 13.5.sp, color = InkPrimary)
+                            Text("Top offset (${islandOffsetDp}dp)", fontSize = 14.sp, color = TextPrimary)
                             Text(
                                 text = "Preview",
-                                fontSize = 12.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = InkPrimary,
+                                color = TextPrimary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(SurfaceMuted)
+                                    .background(SurfaceSubtle)
                                     .clickable(onClick = onTestIsland)
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                         Slider(
@@ -995,9 +990,9 @@ fun LimitsTab(
                             onValueChange = { onChangeOffset(it.toInt()) },
                             valueRange = 0f..56f,
                             colors = SliderDefaults.colors(
-                                thumbColor = InkPrimary,
-                                activeTrackColor = InkPrimary,
-                                inactiveTrackColor = SurfaceMuted
+                                thumbColor = TextPrimary,
+                                activeTrackColor = TextPrimary,
+                                inactiveTrackColor = SurfaceSubtle
                             )
                         )
                     }
@@ -1005,83 +1000,50 @@ fun LimitsTab(
             }
         }
 
-        // Per-Platform Controls
+        // Per-App Rules & Diagnostics
         item {
             Column {
-                SectionHeader("Apps")
-                QuietCard {
+                GroupCaption("App controls")
+                TonalGroup {
                     ShortPlatform.entries.forEachIndexed { idx, p ->
-                        val isTracked = trackedMap[p] ?: true
-                        val isBlocked = blockedMap[p] ?: false
+                        val tracked = trackedMap[p] ?: true
+                        val blocked = blockedMap[p] ?: false
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .clickable { onSelectPlatform(p) }
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Image(
                                 painter = painterResource(id = platformIconRes(p)),
                                 contentDescription = p.displayName,
-                                modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
+                                modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${p.displayName} ${p.feedLabel}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
-                                Text(
-                                    text = if (isBlocked) "Blocked today" else if (isTracked) "Counting" else "Disabled",
-                                    fontSize = 11.5.sp,
-                                    color = if (isBlocked) Terracotta else if (isTracked) Sage else InkTertiary
-                                )
-                            }
+                            Text("${p.displayName} ${p.feedLabel}", fontSize = 14.5.sp, color = TextPrimary, modifier = Modifier.weight(1f))
                             Text(
-                                text = if (isTracked) "Track" else "Off",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isTracked) BgCanvas else InkSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isTracked) InkPrimary else SurfaceMuted)
-                                    .clickable { onToggleTracked(p, !isTracked) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                text = if (blocked) "Blocked" else if (tracked) "Tracking" else "Off",
+                                fontSize = 13.sp,
+                                color = if (blocked) StatusRed else if (tracked) TextSecondary else TextMuted
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isBlocked) "Blocked" else "Block",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isBlocked) Color.White else InkSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isBlocked) Terracotta else SurfaceMuted)
-                                    .clickable { onTogglePlatformBlock(p, !isBlocked) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
                         }
-                        if (idx < ShortPlatform.entries.lastIndex) {
-                            HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(start = 54.dp, end = 16.dp))
-                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(start = 52.dp, end = 16.dp))
                     }
-                }
-            }
-        }
-
-        // Calibration & Detection Log Row
-        item {
-            QuietCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenDiagnostics)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.BugReport, contentDescription = null, tint = InkSecondary, modifier = Modifier.size(19.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Detection log & sensitivity", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
-                        Text("Current mode: ${sensitivity.label}", fontSize = 12.sp, color = InkSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenDiagnostics)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Detection log & sensitivity", fontSize = 14.5.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                        Text(sensitivity.label, fontSize = 13.sp, color = TextSecondary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = InkTertiary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -1089,7 +1051,44 @@ fun LimitsTab(
 }
 
 @Composable
-fun SettingsSwitchRow(
+fun <T> SegmentedPicker(
+    options: List<T>,
+    selected: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(BgTrueDark)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEach { opt ->
+            val isSel = opt == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSel) SurfaceSubtle else Color.Transparent)
+                    .clickable { onSelect(opt) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labelFor(opt),
+                    fontSize = 12.5.sp,
+                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSel) TextPrimary else TextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsRowSwitch(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -1098,23 +1097,23 @@ fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
-            Text(subtitle, fontSize = 12.sp, color = InkSecondary)
+            Text(title, fontSize = 14.5.sp, color = TextPrimary)
+            Text(subtitle, fontSize = 12.sp, color = TextSecondary)
         }
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = BgCanvas,
-                checkedTrackColor = InkPrimary,
-                uncheckedThumbColor = InkSecondary,
-                uncheckedTrackColor = SurfaceMuted,
-                uncheckedBorderColor = BorderHairline
+                checkedThumbColor = BgTrueDark,
+                checkedTrackColor = TextPrimary,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = SurfaceSubtle,
+                uncheckedBorderColor = Color.Transparent
             )
         )
     }
@@ -1127,7 +1126,6 @@ fun CompareTab(
     myHealth: Int,
     rivals: List<BattleRival>,
     myBattleCode: String,
-    onUpdateUserName: (String) -> Unit,
     onImportCode: (String) -> Boolean,
     onAddManualFriend: (String, Int) -> Unit,
     onRemoveFriend: (String) -> Unit,
@@ -1142,38 +1140,34 @@ fun CompareTab(
 
     if (showAddDialog) {
         Dialog(onDismissRequest = { showAddDialog = false }) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, BorderHairline)
-            ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Add friend", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary)
-                    Text("Paste a share code (BP2:...) or enter a count manually.", fontSize = 12.5.sp, color = InkSecondary)
+            Surface(shape = RoundedCornerShape(18.dp), color = SurfaceTonal) {
+                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Add friend", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Text("Paste a share code (BP3:...) or enter today's count.", fontSize = 12.5.sp, color = TextSecondary)
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it },
-                        placeholder = { Text("BP2:Name:24:88", color = InkTertiary) },
+                        placeholder = { Text("BP3:Alex:24:88", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    HorizontalDivider(color = BorderHairline)
+                    HorizontalDivider(color = DividerLine)
                     OutlinedTextField(
                         value = friendName,
                         onValueChange = { friendName = it },
-                        placeholder = { Text("Name", color = InkTertiary) },
+                        placeholder = { Text("Name", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = friendCount,
                         onValueChange = { friendCount = it.filter { ch -> ch.isDigit() } },
-                        placeholder = { Text("Videos watched today", color = InkTertiary) },
+                        placeholder = { Text("Count today", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showAddDialog = false }) { Text("Cancel", color = InkSecondary) }
+                        TextButton(onClick = { showAddDialog = false }) { Text("Cancel", color = TextSecondary) }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             onClick = {
@@ -1189,7 +1183,7 @@ fun CompareTab(
                                     showAddDialog = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = InkPrimary, contentColor = BgCanvas),
+                            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = BgTrueDark),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text("Add", fontWeight = FontWeight.SemiBold)
@@ -1204,8 +1198,8 @@ fun CompareTab(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(top = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
             Row(
@@ -1213,47 +1207,46 @@ fun CompareTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Compare", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, letterSpacing = (-0.6).sp)
-                    Text("Lower count leads the day.", fontSize = 13.sp, color = InkSecondary)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Compare", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, letterSpacing = (-0.7).sp)
+                    Text("Lower count leads the day.", fontSize = 13.sp, color = TextSecondary)
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(InkPrimary)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(TextPrimary)
                         .clickable { showAddDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add friend", tint = BgCanvas, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Add, contentDescription = "Add", tint = BgTrueDark, modifier = Modifier.size(19.dp))
                 }
             }
         }
 
-        // Share Code Card
         item {
-            QuietCard {
+            TonalGroup {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Your share code", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
+                    Text("Your share code", fontSize = 13.5.sp, color = TextSecondary)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceMuted)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .background(BgTrueDark)
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = myBattleCode,
-                            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = InkPrimary)
+                            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = TextPrimary)
                         )
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
                             contentDescription = "Copy",
-                            tint = InkSecondary,
+                            tint = TextSecondary,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(17.dp)
                                 .clickable {
                                     clipboard.setText(AnnotatedString(myBattleCode))
                                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
@@ -1262,10 +1255,10 @@ fun CompareTab(
                     }
                     Button(
                         onClick = {
-                            onShareScore("BrainPulse today\n$userName: $myCount short videos ($myHealth% focus reserve)\nCode: $myBattleCode")
+                            onShareScore("BrainPulse today\n$userName: $myCount short videos ($myHealth% focus health)\nCode: $myBattleCode")
                         },
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = InkPrimary, contentColor = BgCanvas),
+                        colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = BgTrueDark),
                         modifier = Modifier.fillMaxWidth().height(44.dp)
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1276,11 +1269,10 @@ fun CompareTab(
             }
         }
 
-        // Standings List
         item {
             Column {
-                SectionHeader("Head-to-head")
-                QuietCard {
+                GroupCaption("Head-to-head")
+                TonalGroup {
                     rivals.forEachIndexed { idx, rival ->
                         val leading = myCount <= rival.count
                         val maxVal = maxOf(myCount, rival.count, 1)
@@ -1288,7 +1280,7 @@ fun CompareTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1296,39 +1288,34 @@ fun CompareTab(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(rival.name, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = InkPrimary)
+                                    Text(rival.name, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (leading) "Ahead" else "Behind",
-                                        fontSize = 11.5.sp,
-                                        color = if (leading) Sage else Terracotta,
-                                        fontWeight = FontWeight.Medium
+                                        fontSize = 12.sp,
+                                        color = if (leading) StatusGreen else StatusRed
                                     )
                                 }
                                 if (rival.isFriend) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Remove",
-                                        tint = InkTertiary,
+                                        tint = TextMuted,
                                         modifier = Modifier.size(16.dp).clickable { onRemoveFriend(rival.name) }
                                     )
                                 } else {
-                                    Text(rival.tag, fontSize = 11.5.sp, color = InkTertiary)
+                                    Text(rival.tag, fontSize = 12.sp, color = TextMuted)
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
-                                    text = "$userName: $myCount",
-                                    style = TextStyle(fontSize = 13.sp, color = InkPrimary, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+                                    text = "$userName \u00B7 $myCount",
+                                    style = TextStyle(fontSize = 13.sp, color = TextPrimary, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
                                 )
                                 Text(
-                                    text = "${rival.name}: ${rival.count}",
-                                    style = TextStyle(fontSize = 13.sp, color = InkSecondary, fontFeatureSettings = "tnum")
+                                    text = "${rival.name} \u00B7 ${rival.count}",
+                                    style = TextStyle(fontSize = 13.sp, color = TextSecondary, fontFeatureSettings = "tnum")
                                 )
                             }
 
@@ -1340,18 +1327,18 @@ fun CompareTab(
                                     modifier = Modifier
                                         .weight((myCount.toFloat() / maxVal.toFloat()).coerceAtLeast(0.06f))
                                         .fillMaxHeight()
-                                        .background(if (leading) Sage else Terracotta)
+                                        .background(if (leading) StatusGreen else StatusRed)
                                 )
                                 Box(
                                     modifier = Modifier
                                         .weight((rival.count.toFloat() / maxVal.toFloat()).coerceAtLeast(0.06f))
                                         .fillMaxHeight()
-                                        .background(Color(0xFF3A404E))
+                                        .background(Color(0xFF343844))
                                 )
                             }
                         }
                         if (idx < rivals.lastIndex) {
-                            HorizontalDivider(color = BorderHairline, modifier = Modifier.padding(horizontal = 16.dp))
+                            HorizontalDivider(thickness = 0.5.dp, color = DividerLine, modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     }
                 }
@@ -1362,7 +1349,6 @@ fun CompareTab(
 
 @Composable
 fun InsightsTab(
-    totalToday: Int,
     scrollSeconds: Int,
     blockedAttempts: Int,
     streakDays: Int,
@@ -1381,17 +1367,17 @@ fun InsightsTab(
     if (showReset) {
         AlertDialog(
             onDismissRequest = { showReset = false },
-            containerColor = SurfaceCard,
-            title = { Text("Reset today's counters?", color = InkPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("Clears Instagram, YouTube, Facebook, Snapchat counts and scroll time for today.", color = InkSecondary, fontSize = 13.5.sp) },
+            containerColor = SurfaceTonal,
+            title = { Text("Reset today's data?", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Clears Instagram, YouTube, Facebook, Snapchat counts and scroll time for today.", color = TextSecondary, fontSize = 13.5.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     showReset = false
                     onResetToday()
-                }) { Text("Reset", color = Terracotta, fontWeight = FontWeight.SemiBold) }
+                }) { Text("Reset", color = StatusRed, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showReset = false }) { Text("Cancel", color = InkSecondary) }
+                TextButton(onClick = { showReset = false }) { Text("Cancel", color = TextSecondary) }
             }
         )
     }
@@ -1400,8 +1386,8 @@ fun InsightsTab(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(top = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item {
             Row(
@@ -1409,56 +1395,53 @@ fun InsightsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Insights", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary, letterSpacing = (-0.6).sp)
-                    Text("Tap a day below to view the breakdown.", fontSize = 13.sp, color = InkSecondary)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Insights", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, letterSpacing = (-0.7).sp)
+                    Text("Past 7 days across all platforms.", fontSize = 13.sp, color = TextSecondary)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, BorderHairline, RoundedCornerShape(10.dp))
-                        .clickable { showReset = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Reset today", tint = InkSecondary, modifier = Modifier.size(18.dp))
-                }
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Reset today",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(21.dp).clickable { showReset = true }
+                )
             }
         }
 
-        // Clean 3-column summary row
         item {
-            QuietCard {
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
-                    DialFooterMetric("Daily avg", "$weeklyAvg", Modifier.weight(1f))
-                    DialFooterMetric("Est. saved", "${estSavedMins}m", Modifier.weight(1f))
-                    DialFooterMetric("Streak", "${streakDays}d", Modifier.weight(1f))
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(SurfaceTonal)
+                    .padding(vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                InlineMetric("Daily avg", "$weeklyAvg", TextPrimary, Modifier.weight(1f))
+                Box(modifier = Modifier.width(0.5.dp).height(28.dp).background(DividerLine))
+                InlineMetric("Est. saved", "${estSavedMins}m", TextPrimary, Modifier.weight(1f))
+                Box(modifier = Modifier.width(0.5.dp).height(28.dp).background(DividerLine))
+                InlineMetric("Streak", "${streakDays}d", TextPrimary, Modifier.weight(1f))
             }
         }
 
-        // 7-Day Stacked Bar Chart
         item {
             val maxBar = (weeklyRecords.maxOfOrNull { it.total } ?: 1).coerceAtLeast(10)
             Column {
-                SectionHeader("Past 7 days")
-                QuietCard {
+                GroupCaption("7-day activity")
+                TonalGroup {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            LegendDot("IG", Color(ShortPlatform.INSTAGRAM.accentLong))
-                            LegendDot("YT", Color(ShortPlatform.YOUTUBE.accentLong))
-                            LegendDot("FB", Color(ShortPlatform.FACEBOOK.accentLong))
-                            LegendDot("SC", Color(ShortPlatform.SNAPCHAT.accentLong))
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LegendItem("IG", Color(ShortPlatform.INSTAGRAM.accentLong))
+                            LegendItem("YT", Color(ShortPlatform.YOUTUBE.accentLong))
+                            LegendItem("FB", Color(ShortPlatform.FACEBOOK.accentLong))
+                            LegendItem("SC", Color(ShortPlatform.SNAPCHAT.accentLong))
                         }
 
                         Spacer(modifier = Modifier.height(18.dp))
 
                         Row(
-                            modifier = Modifier.fillMaxWidth().height(150.dp),
+                            modifier = Modifier.fillMaxWidth().height(152.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Bottom
                         ) {
@@ -1471,7 +1454,7 @@ fun InsightsTab(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSel) SurfaceMuted else Color.Transparent)
+                                        .background(if (isSel) SurfaceSubtle else Color.Transparent)
                                         .clickable { selectedIdx = idx }
                                         .padding(vertical = 4.dp)
                                 ) {
@@ -1480,7 +1463,7 @@ fun InsightsTab(
                                         style = TextStyle(
                                             fontSize = 11.sp,
                                             fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isSel || rec.total > 0) InkPrimary else InkTertiary,
+                                            color = if (isSel || rec.total > 0) TextPrimary else TextMuted,
                                             fontFeatureSettings = "tnum"
                                         )
                                     )
@@ -1492,7 +1475,7 @@ fun InsightsTab(
                                             .clip(RoundedCornerShape(4.dp))
                                     ) {
                                         if (rec.total == 0) {
-                                            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF252933)))
+                                            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF232730)))
                                         } else {
                                             if (rec.snapchat > 0) Box(modifier = Modifier.fillMaxWidth().weight(rec.snapchat.toFloat()).background(Color(ShortPlatform.SNAPCHAT.accentLong)))
                                             if (rec.facebook > 0) Box(modifier = Modifier.fillMaxWidth().weight(rec.facebook.toFloat()).background(Color(ShortPlatform.FACEBOOK.accentLong)))
@@ -1504,8 +1487,8 @@ fun InsightsTab(
                                     Text(
                                         text = rec.dayLabel.take(3),
                                         fontSize = 11.sp,
-                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSel) InkPrimary else InkTertiary
+                                        fontWeight = if (isSel) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (isSel) TextPrimary else TextMuted
                                     )
                                 }
                             }
@@ -1515,22 +1498,21 @@ fun InsightsTab(
             }
         }
 
-        // Day Breakdown Table
         item {
             val title = if (day == null || day.dayLabel == "Today") "Today" else "${day.dayLabel} (${day.dateKey})"
             Column {
-                SectionHeader("Details \u00B7 $title")
-                QuietCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                        StatLine("Instagram Reels", "${day?.instagram ?: 0}")
-                        StatLine("YouTube Shorts", "${day?.youtube ?: 0}")
-                        StatLine("Facebook Reels", "${day?.facebook ?: 0}")
-                        StatLine("Snapchat Spotlight", "${day?.snapchat ?: 0}")
-                        HorizontalDivider(color = BorderHairline)
-                        StatLine("Total scroll time", formatMinSec(day?.scrollSeconds ?: scrollSeconds))
-                        StatLine("Blocked attempts", "${day?.blockedCount ?: blockedAttempts}")
+                GroupCaption("Breakdown \u00B7 $title")
+                TonalGroup {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatRow("Instagram Reels", "${day?.instagram ?: 0}")
+                        StatRow("YouTube Shorts", "${day?.youtube ?: 0}")
+                        StatRow("Facebook Reels", "${day?.facebook ?: 0}")
+                        StatRow("Snapchat Spotlight", "${day?.snapchat ?: 0}")
+                        HorizontalDivider(thickness = 0.5.dp, color = DividerLine)
+                        StatRow("Scroll time", formatMinSec(day?.scrollSeconds ?: scrollSeconds))
+                        StatRow("Feeds blocked", "${day?.blockedCount ?: blockedAttempts}")
                         if (day == null || day.dayLabel == "Today") {
-                            StatLine("Focus reserve", "$brainHealth%")
+                            StatRow("Focus health", "$brainHealth%")
                         }
                     }
                 }
@@ -1545,94 +1527,67 @@ fun DiagnosticsDialog(
     overlayEnabled: Boolean,
     sensitivity: CountSensitivity,
     logs: List<String>,
-    platformCounts: Map<ShortPlatform, Int>,
     onChangeSensitivity: (CountSensitivity) -> Unit,
     onClearLogs: () -> Unit,
-    onAdjustPlatform: (ShortPlatform, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, BorderHairline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = RoundedCornerShape(20.dp), color = SurfaceTonal, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Detection diagnostics", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = InkPrimary)
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = InkSecondary, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+                    Text("Detection log", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
-                        text = if (serviceEnabled) "Service: Connected" else "Service: Off",
+                        text = if (serviceEnabled) "Service connected" else "Service off",
                         fontSize = 12.sp,
-                        color = if (serviceEnabled) Sage else Terracotta,
-                        fontWeight = FontWeight.Medium
+                        color = if (serviceEnabled) StatusGreen else StatusRed
                     )
                     Text(
-                        text = if (overlayEnabled) "Overlay: Allowed" else "Overlay: Off",
+                        text = if (overlayEnabled) "Overlay ready" else "Overlay off",
                         fontSize = 12.sp,
-                        color = if (overlayEnabled) Sage else Terracotta,
-                        fontWeight = FontWeight.Medium
+                        color = if (overlayEnabled) StatusGreen else StatusRed
                     )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Counting sensitivity", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = InkSecondary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CountSensitivity.entries.forEach { mode ->
-                            val selected = sensitivity == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) InkPrimary else SurfaceMuted)
-                                    .clickable { onChangeSensitivity(mode) }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) BgCanvas else InkSecondary
-                                )
-                            }
-                        }
-                    }
-                    Text(sensitivity.description, fontSize = 11.5.sp, color = InkTertiary)
+                    Text("Sensitivity", fontSize = 12.5.sp, color = TextSecondary)
+                    SegmentedPicker(
+                        options = CountSensitivity.entries,
+                        selected = sensitivity,
+                        labelFor = { it.label },
+                        onSelect = onChangeSensitivity
+                    )
+                    Text(sensitivity.description, fontSize = 11.5.sp, color = TextMuted)
                 }
-
-                HorizontalDivider(color = BorderHairline)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Recent events", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = InkSecondary)
-                        Text("Clear", fontSize = 12.sp, color = InkTertiary, modifier = Modifier.clickable(onClick = onClearLogs))
+                        Text("Recent events", fontSize = 12.5.sp, color = TextSecondary)
+                        Text("Clear", fontSize = 12.sp, color = TextMuted, modifier = Modifier.clickable(onClick = onClearLogs))
                     }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 90.dp, max = 180.dp)
+                            .heightIn(min = 90.dp, max = 185.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(BgCanvas)
-                            .border(1.dp, BorderHairline, RoundedCornerShape(10.dp))
+                            .background(BgTrueDark)
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (logs.isEmpty()) {
-                            Text("No events logged yet. Open a Reel or Short to inspect live detection.", fontSize = 11.5.sp, color = InkTertiary)
+                            Text("No events logged yet.", fontSize = 11.5.sp, color = TextMuted)
                         } else {
                             logs.take(10).forEach { entry ->
                                 Text(
                                     text = entry,
-                                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = InkSecondary),
+                                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = TextSecondary),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1646,18 +1601,18 @@ fun DiagnosticsDialog(
 }
 
 @Composable
-fun LegendDot(label: String, color: Color) {
+fun LegendItem(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(color))
         Spacer(modifier = Modifier.width(5.dp))
-        Text(label, fontSize = 11.5.sp, color = InkSecondary)
+        Text(label, fontSize = 11.5.sp, color = TextSecondary)
     }
 }
 
 @Composable
-fun StatLine(label: String, value: String) {
+fun StatRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = InkSecondary, fontSize = 13.5.sp)
-        Text(value, style = TextStyle(color = InkPrimary, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, fontFeatureSettings = "tnum"))
+        Text(label, color = TextSecondary, fontSize = 14.sp)
+        Text(value, style = TextStyle(color = TextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp, fontFeatureSettings = "tnum"))
     }
 }

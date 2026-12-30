@@ -20,8 +20,8 @@ enum class ShortPlatform(
         displayName = "Instagram",
         feedLabel = "Reels",
         shortCode = "IG",
-        accentHex = "#D9487A",
-        accentLong = 0xFFD9487AL,
+        accentHex = "#D45079",
+        accentLong = 0xFFD45079L,
         packages = setOf("com.instagram.android", "com.instagram.lite")
     ),
     YOUTUBE(
@@ -29,8 +29,8 @@ enum class ShortPlatform(
         displayName = "YouTube",
         feedLabel = "Shorts",
         shortCode = "YT",
-        accentHex = "#DC3E3E",
-        accentLong = 0xFFDC3E3EL,
+        accentHex = "#D64545",
+        accentLong = 0xFFD64545L,
         packages = setOf(
             "com.google.android.youtube",
             "app.revanced.android.youtube",
@@ -40,10 +40,10 @@ enum class ShortPlatform(
     FACEBOOK(
         id = "facebook",
         displayName = "Facebook",
-        feedLabel = "FB Reels",
+        feedLabel = "Reels",
         shortCode = "FB",
-        accentHex = "#3B74C4",
-        accentLong = 0xFF3B74C4L,
+        accentHex = "#3E76C2",
+        accentLong = 0xFF3E76C2L,
         packages = setOf("com.facebook.katana", "com.facebook.lite")
     ),
     SNAPCHAT(
@@ -51,8 +51,8 @@ enum class ShortPlatform(
         displayName = "Snapchat",
         feedLabel = "Spotlight",
         shortCode = "SC",
-        accentHex = "#E3BC3B",
-        accentLong = 0xFFE3BC3BL,
+        accentHex = "#DEC044",
+        accentLong = 0xFFDEC044L,
         packages = setOf("com.snapchat.android")
     );
 
@@ -70,9 +70,9 @@ enum class CountSensitivity(
     val swipeRatioThreshold: Float,
     val description: String
 ) {
-    STRICT("strict", "Strict", 1600L, 0.28f, "Fewer accidental counts on fast flicks"),
-    BALANCED("balanced", "Balanced", 1050L, 0.16f, "Recommended for most phones"),
-    RESPONSIVE("responsive", "Responsive", 700L, 0.10f, "Counts very rapid scrolling")
+    STRICT("strict", "Strict", 1600L, 0.28f, "Filters rapid flicks"),
+    BALANCED("balanced", "Balanced", 1050L, 0.16f, "Default for most devices"),
+    RESPONSIVE("responsive", "Responsive", 700L, 0.10f, "Captures fast scrolling")
 }
 
 data class DailyScrollRecord(
@@ -98,7 +98,7 @@ data class BattleRival(
 
 class PrefsManager(context: Context) {
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("brainpulse_prefs_v2", Context.MODE_PRIVATE)
+        context.getSharedPreferences("brainpulse_prefs_v3", Context.MODE_PRIVATE)
 
     private fun dateKey(offsetDays: Int = 0): String {
         val cal = Calendar.getInstance()
@@ -293,21 +293,21 @@ class PrefsManager(context: Context) {
 
     fun getAllBattleRivals(): List<BattleRival> {
         val benchmarks = listOf(
-            BattleRival("b_low", "Light target", "Daily goal", 15, false),
-            BattleRival("b_mid", "Moderate", "Balanced", 35, false),
-            BattleRival("b_avg", "Average user", "Benchmark", 85, false)
+            BattleRival("b_low", "Light goal", "Target", 15, false),
+            BattleRival("b_mid", "Balanced", "Target", 35, false),
+            BattleRival("b_avg", "Average", "Benchmark", 85, false)
         )
         return getFriendBattles() + benchmarks
     }
 
     fun generateMyBattleCode(): String {
         val cleanName = userDisplayName.replace(" ", "_").replace("|", "").replace(":", "").take(14)
-        return "BP2:$cleanName:${getTodayTotal()}:${computeBrainHealth()}"
+        return "BP3:$cleanName:${getTodayTotal()}:${computeBrainHealth()}"
     }
 
     fun importBattleCode(code: String): Boolean {
         val trimmed = code.trim()
-        if (!trimmed.startsWith("BP1:") && !trimmed.startsWith("BP2:")) return false
+        if (!trimmed.startsWith("BP1:") && !trimmed.startsWith("BP2:") && !trimmed.startsWith("BP3:")) return false
         val parts = trimmed.split(":")
         if (parts.size < 3) return false
         val name = parts[1].replace("_", " ").trim()

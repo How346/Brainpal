@@ -100,14 +100,14 @@ class BrainIslandOverlay(
             pill.animate().cancel()
 
             val statusColor = when {
-                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#D9625C")
+                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#D65A54")
                 dailyLimit > 0 && totalCount >= (dailyLimit * 0.75f).toInt() -> Color.parseColor("#D4A359")
-                else -> Color.parseColor("#52B788")
+                else -> Color.parseColor("#4EA87E")
             }
 
             val rimColor = when {
-                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#77D9625C")
-                else -> Color.parseColor("#2BFFFFFF")
+                dailyLimit > 0 && totalCount >= dailyLimit -> Color.parseColor("#66D65A54")
+                else -> Color.parseColor("#24FFFFFF")
             }
 
             applyPillSurface(rimColor)
@@ -120,7 +120,7 @@ class BrainIslandOverlay(
             countTextView?.text = if (dailyLimit > 0) "$platformCount \u00B7 $totalCount/$dailyLimit" else "$platformCount"
             countTextView?.setTextColor(
                 if (dailyLimit > 0 && totalCount >= dailyLimit) Color.parseColor("#E89692")
-                else Color.parseColor("#F2F3F5")
+                else Color.parseColor("#F4F5F7")
             )
 
             timerTextView?.visibility = View.VISIBLE
@@ -134,7 +134,7 @@ class BrainIslandOverlay(
             }
             healthRingView?.setProgressAnimated(progress, statusColor)
 
-            expandedStatusText?.text = "Focus reserve $brainHealth% \u00B7 $totalCount today"
+            expandedStatusText?.text = "Focus health $brainHealth% \u00B7 $totalCount today"
 
             attachOrPulse(animateIncrement)
 
@@ -168,7 +168,7 @@ class BrainIslandOverlay(
                 .scaleX(0.84f)
                 .scaleY(0.82f)
                 .translationY(-dp(10).toFloat())
-                .setDuration(170L)
+                .setDuration(165L)
                 .setInterpolator(fluidEaseIn)
                 .withEndAction {
                     if (isHiding) {
@@ -186,6 +186,27 @@ class BrainIslandOverlay(
         }
     }
 
+    fun hideImmediate() {
+        val action = {
+            mainHandler.removeCallbacks(autoHideRunnable)
+            mainHandler.removeCallbacks(autoCollapseRunnable)
+            val container = windowContainer
+            val pill = pillCard
+            pill?.animate()?.cancel()
+            if (container != null && isAddedToWindow) {
+                try {
+                    windowManager.removeViewImmediate(container)
+                } catch (_: Exception) {
+                }
+            }
+            isAddedToWindow = false
+            isHiding = false
+            isExpanded = false
+            expandedPanel?.visibility = View.GONE
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post { action() }
+    }
+
     private fun setExpanded(expand: Boolean) {
         mainHandler.removeCallbacks(autoCollapseRunnable)
         val panel = expandedPanel ?: return
@@ -195,13 +216,13 @@ class BrainIslandOverlay(
         if (expand) {
             panel.visibility = View.VISIBLE
             panel.alpha = 0f
-            panel.animate().alpha(1f).setDuration(160L).setInterpolator(fluidEaseOut).start()
-            pill.animate().scaleX(1.02f).scaleY(1.02f).setDuration(110L)
-                .withEndAction { pill.animate().scaleX(1f).scaleY(1f).setDuration(110L).start() }
+            panel.animate().alpha(1f).setDuration(150L).setInterpolator(fluidEaseOut).start()
+            pill.animate().scaleX(1.02f).scaleY(1.02f).setDuration(105L)
+                .withEndAction { pill.animate().scaleX(1f).scaleY(1f).setDuration(105L).start() }
                 .start()
             mainHandler.postDelayed(autoCollapseRunnable, 4500L)
         } else {
-            panel.animate().alpha(0f).setDuration(120L).withEndAction { panel.visibility = View.GONE }.start()
+            panel.animate().alpha(0f).setDuration(110L).withEndAction { panel.visibility = View.GONE }.start()
         }
     }
 
@@ -243,11 +264,11 @@ class BrainIslandOverlay(
                 marginStart = dp(8)
                 marginEnd = dp(8)
             }
-            setBackgroundColor(Color.parseColor("#2A2E38"))
+            setBackgroundColor(Color.parseColor("#2A2D35"))
         }
 
         val countTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#F2F3F5"))
+            setTextColor(Color.parseColor("#F4F5F7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             fontFeatureSettings = "tnum"
@@ -255,7 +276,7 @@ class BrainIslandOverlay(
         }
 
         val timerTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#8A919E"))
+            setTextColor(Color.parseColor("#868D9A"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             fontFeatureSettings = "tnum"
@@ -277,7 +298,6 @@ class BrainIslandOverlay(
         row.addView(timerTv)
         row.addView(ring)
 
-        // Clean Expanded Control Panel
         val expanded = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -286,7 +306,7 @@ class BrainIslandOverlay(
         }
 
         val statusTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#9399A6"))
+            setTextColor(Color.parseColor("#8B919E"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 1
             gravity = Gravity.CENTER
@@ -298,16 +318,14 @@ class BrainIslandOverlay(
             setPadding(0, dp(8), 0, 0)
         }
 
-        val exitBtn = createPillBtn("Exit feed", "#F2F3F5", "#0D0E11") {
-            setExpanded(false)
+        val exitBtn = createPillBtn("Close feed", "#F4F5F7", "#090A0C") {
+            hideImmediate()
             onExitFeedRequested?.invoke()
-            hide()
         }
 
-        val blockBtn = createPillBtn("Block today", "#23262E", "#E5E7EB") {
-            setExpanded(false)
+        val blockBtn = createPillBtn("Block today", "#20232B", "#E2E5EB") {
+            hideImmediate()
             onBlockPlatformRequested?.invoke()
-            hide()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -315,7 +333,7 @@ class BrainIslandOverlay(
             ).apply { marginStart = dp(6) }
         }
 
-        val appBtn = createPillBtn("Open", "#23262E", "#B5BBC7") {
+        val appBtn = createPillBtn("Open", "#20232B", "#9FA6B3") {
             setExpanded(false)
             try {
                 val intent = Intent(context, MainActivity::class.java).apply {
@@ -380,7 +398,7 @@ class BrainIslandOverlay(
         pillCard?.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#FA0A0B0E"))
+            setColor(Color.parseColor("#FA050608"))
             setStroke(dp(1), strokeColor)
         }
     }
@@ -411,8 +429,8 @@ class BrainIslandOverlay(
             currentParams = params
             try {
                 pill.alpha = 0f
-                pill.scaleX = 0.85f
-                pill.scaleY = 0.85f
+                pill.scaleX = 0.86f
+                pill.scaleY = 0.86f
                 pill.translationY = -dp(12).toFloat()
                 windowManager.addView(container, params)
                 isAddedToWindow = true
@@ -421,7 +439,7 @@ class BrainIslandOverlay(
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationY(0f)
-                    .setDuration(220L)
+                    .setDuration(210L)
                     .setInterpolator(fluidEaseOut)
                     .start()
             } catch (_: Exception) {
@@ -440,15 +458,15 @@ class BrainIslandOverlay(
             pill.alpha = 1f
             pill.translationY = 0f
             if (animateIncrement) {
-                pill.animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).setInterpolator(fluidEaseOut)
+                pill.animate().scaleX(1.035f).scaleY(1.035f).setDuration(85L).setInterpolator(fluidEaseOut)
                     .withEndAction {
-                        pill.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(fluidEaseOut).start()
+                        pill.animate().scaleX(1f).scaleY(1f).setDuration(135L).setInterpolator(fluidEaseOut).start()
                     }
                     .start()
                 countTextView?.let { tv ->
                     tv.alpha = 0.45f
                     tv.translationY = dp(3).toFloat()
-                    tv.animate().alpha(1f).translationY(0f).setDuration(160L).setInterpolator(fluidEaseOut).start()
+                    tv.animate().alpha(1f).translationY(0f).setDuration(150L).setInterpolator(fluidEaseOut).start()
                 }
             }
         }
@@ -459,12 +477,12 @@ class BrainIslandOverlay(
         private var animator: ValueAnimator? = null
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#2B2F3A")
+            color = Color.parseColor("#2A2D35")
             strokeCap = Paint.Cap.ROUND
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#52B788")
+            color = Color.parseColor("#4EA87E")
             strokeCap = Paint.Cap.ROUND
         }
         private val oval = RectF()
@@ -473,7 +491,7 @@ class BrainIslandOverlay(
             fillPaint.color = color
             animator?.cancel()
             animator = ValueAnimator.ofFloat(progress, target.coerceIn(0f, 1f)).apply {
-                duration = 240L
+                duration = 230L
                 addUpdateListener {
                     progress = it.animatedValue as Float
                     invalidate()

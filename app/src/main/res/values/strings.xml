@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">BrainPulse</string>
     <string name="accessibility_service_label">BrainPulse Short-Video Counter</string>
-    <string name="accessibility_service_description">Counts Instagram Reels, YouTube Shorts, Facebook Reels, and Snapchat Spotlight videos, displays a floating counter pill, and enforces your chosen daily limits.</string>
+    <string name="accessibility_service_description">Counts Instagram Reels, YouTube Shorts, Facebook Reels, and Snapchat Spotlight videos, displays a floating counter pill, and closes short feeds on request or at your daily limit.</string>
 </resources>

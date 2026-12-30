@@ -1,22 +1,19 @@
-# BrainPulse v2 — Short-Video Counter & Daily Limits
+# BrainPulse v3 — Short-Video Counter & Feed Limits
 
-A standalone Native Android app (`com.brainpulse.app`) built with Kotlin & Jetpack Compose.
+Standalone Android app (`com.brainpulse.app`) built with Kotlin & Jetpack Compose.
 
-## What Changed in v2
-1. **Detection & Counting Accuracy Overhaul (`ScrollTrackerService.kt`)**:
-   - **Non-starving throttled evaluation**: Prevents rapid content-change events (progress bars, live captions, audio marquees) from blocking the detector during playback.
-   - **Geometric right-edge column check**: Verifies vertically aligned action icons on the right edge instead of fragile view IDs alone, preventing Home-feed false positives on Instagram, Facebook, YouTube, and Snapchat.
-   - **Normalized video identity & similarity matching**: Strips volatile numbers, likes, views, timestamps, and boilerplate labels so liking a video or updating counts never triggers duplicate increments.
-   - **Accurate comments/share sheet guard**: Fixes the bug where Facebook/Instagram comment button IDs froze counting permanently.
-   - **Screen-off listener**: Immediately pauses the live scroll timer and hides the floating pill when the screen locks.
-   - **Built-in Detection Diagnostics & Sensitivity (`Strict` / `Balanced` / `Responsive`)**: Inspect live detection logs and fine-tune swipe thresholds right inside the app, plus manual `-1/+1` adjustments per platform.
-2. **Editorial Neutral Dark UI**:
-   - Replaces neon gradients and glowing borders with a restrained graphite palette (`#0D0E11` canvas, `#15171C` surfaces, `#262A33` hairline borders, `#F2F3F5` alabaster primary actions).
-   - Minimal precision tick-dial meter with understated line-art brain glyph and tabular numerals.
-   - Clean persistent 4-tab bottom navigation bar (`Today`, `Limits`, `Compare`, `Insights`).
-   - Matte obsidian floating counter pill with subtle hairline rim and quick expand controls.
+## What Was Fixed & Improved in v3
+1. **Reliable "Close feed" Across All 4 Apps (`ScrollTrackerService.kt` + `BrainBreakOverlay.kt` + `BrainIslandOverlay.kt`)**:
+   - Fixed the focus-stealing overlay race where `dismiss()` ran a 140ms fade animation while `GLOBAL_ACTION_BACK` was fired immediately into the overlay window instead of Instagram/YouTube/Facebook/Snapchat.
+   - Added synchronous `dismissImmediate()` / `hideImmediate()` before closing, followed by a 3-stage `forceCloseShortFeed()` flow:
+     1. Taps the target app's own safe tab (**Home** on Instagram/YouTube/Facebook, **Chat/Camera** on Snapchat) so DMs stay open.
+     2. Verifies after 380ms and sends `GLOBAL_ACTION_BACK` if still in a short feed.
+     3. Verifies after another 420ms and falls back to `GLOBAL_ACTION_HOME` if the app still refuses to leave the feed.
+2. **True Minimalist Tonal UI (`MainActivity.kt`)**:
+   - Open typographic hero inspired by Apple Screen Time & Things 3 (no boxed-card borders, no neon glows, no demo simulate sliders on Home).
+   - Proportional multi-platform bar, clean segmented pickers, and tap-any-platform control sheet.
 
 ## Build via GitHub Actions
-1. Push all 26 files (including `.github/workflows/build.yml`) to your BrainPulse GitHub repository.
-2. Open **Actions** -> **Build BrainPulse v2 APK**.
-3. Download **`BrainPulse-v2-debug-apk`** from **Artifacts** and install on Android.
+1. Replace files in your BrainPulse repository with all 24 files from `BrainPulse-Android-Project-v3.zip`.
+2. Open **Actions** -> **Build BrainPulse v3 APK**.
+3. Download **`BrainPulse-v3-debug-apk`** from **Artifacts** and install.
