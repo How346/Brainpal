@@ -13,7 +13,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -24,11 +23,13 @@ class BrainBreakOverlay(
 
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val easeOut = PathInterpolator(0.2f, 0.9f, 0.2f, 1f)
 
     private var rootView: LinearLayout? = null
+    @Volatile
     private var isShowing = false
     private var countdownRunnable: Runnable? = null
+
+    fun isCurrentlyShowing(): Boolean = isShowing
 
     private fun dp(value: Int): Int {
         return TypedValue.applyDimension(
@@ -36,6 +37,14 @@ class BrainBreakOverlay(
             value.toFloat(),
             context.resources.displayMetrics
         ).toInt()
+    }
+
+    private fun runOnMainSync(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
     }
 
     fun showLimitLocked(
@@ -51,7 +60,10 @@ class BrainBreakOverlay(
             return
         }
 
-        mainHandler.post {
+        runOnMainSync {
+            // Prevent flicker/rebuild if block screen is already visible on top
+            if (isShowing && rootView != null) return@runOnMainSync
+
             dismissImmediateSync()
 
             val container = createContainer {
@@ -119,7 +131,6 @@ class BrainBreakOverlay(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 setOnClickListener {
-                    // Remove overlay synchronously so focus returns to underlying app BEFORE closing feed
                     dismissImmediateSync()
                     onExitFeed()
                 }
@@ -146,7 +157,8 @@ class BrainBreakOverlay(
                 container.addView(turnOffBtn)
             }
 
-            attachContainer(container)
+            // Instant 0ms opaque attach so zero frames of the blocked video leak through
+            attachContainerInstant(container)
         }
     }
 
@@ -158,7 +170,9 @@ class BrainBreakOverlay(
     ) {
         if (!Settings.canDrawOverlays(context)) return
 
-        mainHandler.post {
+        runOnMainSync {
+            if (isShowing && rootView != null) return@runOnMainSync
+
             dismissImmediateSync()
 
             val container = createContainer {
@@ -217,7 +231,6 @@ class BrainBreakOverlay(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 setOnClickListener {
-                    // Synchronous removal FIRST so WindowManager returns focus immediately
                     dismissImmediateSync()
                     onStopScrolling()
                 }
@@ -246,7 +259,7 @@ class BrainBreakOverlay(
             container.addView(stopBtn)
             container.addView(continueBtn)
 
-            attachContainer(container)
+            attachContainerInstant(container)
 
             val ticker = object : Runnable {
                 override fun run() {
@@ -281,19 +294,19 @@ class BrainBreakOverlay(
                 }
             }
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F8090A0C"))
+            setBackgroundColor(Color.parseColor("#FF090A0C"))
             setPadding(dp(32), dp(40), dp(32), dp(40))
         }
     }
 
-    private fun attachContainer(container: LinearLayout) {
+    private fun attachContainerInstant(container: LinearLayout) {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         ).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
@@ -301,44 +314,19 @@ class BrainBreakOverlay(
             }
         }
         try {
-            container.alpha = 0f
+            container.alpha = 1f
             windowManager.addView(container, params)
             rootView = container
             isShowing = true
             container.requestFocus()
-            container.animate().alpha(1f).setDuration(190L).setInterpolator(easeOut).start()
         } catch (_: Exception) {
             isShowing = false
             onExitFeed()
         }
     }
 
-    fun dismiss() {
-        mainHandler.post {
-            stopTimers()
-            val v = rootView ?: return@post
-            if (!isShowing) return@post
-            isShowing = false
-            v.animate()
-                .alpha(0f)
-                .setDuration(130L)
-                .withEndAction {
-                    try {
-                        windowManager.removeViewImmediate(v)
-                    } catch (_: Exception) {
-                    }
-                    if (rootView === v) rootView = null
-                }
-                .start()
-        }
-    }
-
     fun dismissImmediate() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            dismissImmediateSync()
-        } else {
-            mainHandler.post { dismissImmediateSync() }
-        }
+        runOnMainSync { dismissImmediateSync() }
     }
 
     private fun dismissImmediateSync() {

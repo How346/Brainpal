@@ -63,13 +63,14 @@ class ScrollTrackerService : AccessibilityService() {
     private var consecutiveMisses: Int = 0
     private var consecutiveHits: Int = 0
 
-    // Non-starving throttle + close cooldown
+    // Non-starving throttle + instant block check throttle + close cooldown
     private var evalScheduled: Boolean = false
     private var lastEvalCompletedMs: Long = 0L
+    private var lastFastBlockScanMs: Long = 0L
     private var exitSuppressUntilMs: Long = 0L
 
     private var lastCountTimeMs: Long = 0L
-    private var lastBlockTimeMs: Long = 0L
+    private var lastBlockIncrementMs: Long = 0L
     private var lastExitFeedTimeMs: Long = 0L
 
     // Scroll burst & pager tracking
@@ -89,7 +90,9 @@ class ScrollTrackerService : AccessibilityService() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                exitShortFeedIfActive(hideIsland = true, reason = "screen off")
+                if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
+                if (::island.isInitialized) island.hideImmediate()
+                exitShortFeedIfActive(hideIsland = false, reason = "screen off")
             }
         }
     }
@@ -109,6 +112,7 @@ class ScrollTrackerService : AccessibilityService() {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 if (!interactive) {
+                    if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
                     exitShortFeedIfActive(hideIsland = true, reason = "non-interactive")
                     return
                 }
@@ -176,20 +180,67 @@ class ScrollTrackerService : AccessibilityService() {
         recordDiag("Service stopped")
     }
 
+    private fun isPlatformAllDayBlocked(platform: ShortPlatform): Boolean {
+        return prefs.blockAllDay || prefs.isPlatformBlocked(platform)
+    }
+
+    private fun isDailyLimitBlocking(): Boolean {
+        val limit = prefs.dailyLimit
+        return limit > 0 && prefs.autoBlockAtLimit && prefs.getTodayTotal() >= limit
+    }
+
+    private fun shouldBlockPlatformNow(platform: ShortPlatform): Boolean {
+        return isPlatformAllDayBlocked(platform) || isDailyLimitBlocking()
+    }
+
+    private fun triggerBlockOverlayNow(platform: ShortPlatform, isAllDay: Boolean, sourceTag: String) {
+        val now = System.currentTimeMillis()
+        // Never rebuild/flicker if already covering the screen
+        if (breakOverlay.isCurrentlyShowing()) return
+
+        // Cancel any pending evaluation and hide Dynamic Island synchronously first
+        mainHandler.removeCallbacks(evaluateRunnable)
+        evalScheduled = false
+        if (::island.isInitialized) island.hideImmediate()
+        exitShortFeedIfActive(hideIsland = false, reason = "blocked ($sourceTag)")
+
+        if (now - lastBlockIncrementMs > 1200L) {
+            lastBlockIncrementMs = now
+            prefs.incrementBlockedAttempts()
+        }
+        val totalToday = prefs.getTodayTotal()
+        recordDiag("${platform.shortCode} instant block ($sourceTag)")
+
+        breakOverlay.showLimitLocked(
+            platformName = platform.displayName,
+            todayCount = totalToday,
+            dailyLimit = prefs.dailyLimit,
+            brainHealth = prefs.computeBrainHealth(totalToday),
+            isAllDayBlock = isAllDay,
+            onTurnOffAllDay = if (isAllDay) {
+                {
+                    prefs.blockAllDay = false
+                    prefs.setPlatformBlocked(platform, false)
+                }
+            } else {
+                null
+            }
+        )
+    }
+
     // =========================================================================
-    // GUARANTEED MULTI-STAGE FEED CLOSER
-    // Fixes focus-stealing overlay race + single-Back failures on IG/YT/FB/Snap
+    // FAST 3-STAGE FEED CLOSER (releases suppress immediately once closed!)
     // =========================================================================
     private fun forceCloseShortFeed(platform: ShortPlatform?, targetPkg: String) {
         val now = System.currentTimeMillis()
-        exitSuppressUntilMs = now + 2400L
+        // Short guard only while our automated close sequence runs
+        exitSuppressUntilMs = now + 1300L
 
-        // 1. Remove BOTH overlays synchronously right now so focus returns to the target app
         if (::breakOverlay.isInitialized) breakOverlay.dismissImmediate()
         if (::island.isInitialized) island.hideImmediate()
         exitShortFeedIfActive(hideIsland = false, reason = "close requested")
 
-        // Stage 1 (+110ms): Try tapping the app's own safe tab (Home/Chat) OR send Back
+        // Stage 1 (+40ms): Tap app's safe tab (Home/Chat) OR send Back
         mainHandler.postDelayed({
             val clickedSafeTab = if (platform != null && targetPkg.isNotEmpty()) {
                 tryClickSafeExitTab(platform, targetPkg)
@@ -197,32 +248,35 @@ class ScrollTrackerService : AccessibilityService() {
                 false
             }
             if (clickedSafeTab) {
-                recordDiag("Close stage 1: tapped safe tab (${platform?.shortCode})")
+                recordDiag("Close 1: safe tab (${platform?.shortCode})")
             } else {
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                recordDiag("Close stage 1: Back")
+                recordDiag("Close 1: Back")
             }
 
-            // Stage 2 (+380ms): Verify whether we actually left the short-video feed
+            // Stage 2 (+260ms): Verify exit; if already exited, release guard immediately!
             mainHandler.postDelayed({
                 if (!isStillInsideShortFeed(platform, targetPkg)) {
-                    recordDiag("Closed cleanly (stage 1)")
+                    exitSuppressUntilMs = System.currentTimeMillis() + 180L
+                    recordDiag("Closed (stage 1)")
                     return@postDelayed
                 }
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                recordDiag("Close stage 2: Back")
+                recordDiag("Close 2: Back")
 
-                // Stage 3 (+420ms): Guaranteed Home fallback if app still refuses to leave short feed
+                // Stage 3 (+300ms): Guaranteed Home fallback
                 mainHandler.postDelayed({
                     if (!isStillInsideShortFeed(platform, targetPkg)) {
-                        recordDiag("Closed cleanly (stage 2)")
+                        exitSuppressUntilMs = System.currentTimeMillis() + 180L
+                        recordDiag("Closed (stage 2)")
                         return@postDelayed
                     }
                     performGlobalAction(GLOBAL_ACTION_HOME)
-                    recordDiag("Close stage 3: Home fallback")
-                }, 420L)
-            }, 380L)
-        }, 110L)
+                    exitSuppressUntilMs = System.currentTimeMillis() + 250L
+                    recordDiag("Close 3: Home fallback")
+                }, 300L)
+            }, 260L)
+        }, 40L)
     }
 
     private fun isStillInsideShortFeed(platform: ShortPlatform?, targetPkg: String): Boolean {
@@ -238,7 +292,6 @@ class ScrollTrackerService : AccessibilityService() {
         return scan.isShortFeed
     }
 
-    // Safely switches to the app's Home / Chat tab so DMs & normal app stay open without Reels/Shorts
     private fun tryClickSafeExitTab(platform: ShortPlatform, targetPkg: String): Boolean {
         val root = findTargetAppRoot(targetPkg) ?: return false
         val dm = resources.displayMetrics
@@ -291,6 +344,57 @@ class ScrollTrackerService : AccessibilityService() {
         return false
     }
 
+    // =========================================================================
+    // ZERO-DELAY CLICK INTERCEPTOR (Catches tapping Reels / Shorts / Spotlight tab!)
+    // =========================================================================
+    private fun isClickOpeningShortFeed(event: AccessibilityEvent, platform: ShortPlatform): Boolean {
+        val evDesc = event.contentDescription?.toString()?.trim() ?: ""
+        val evText = event.text.joinToString(" ").trim()
+        if (matchesShortFeedTriggerLabel(platform, "", evDesc, evText)) {
+            return true
+        }
+        var node: AccessibilityNodeInfo? = try { event.source } catch (_: Exception) { null }
+        var hops = 0
+        while (node != null && hops < 3) {
+            val id = node.viewIdResourceName ?: ""
+            val desc = node.contentDescription?.toString()?.trim() ?: ""
+            val text = node.text?.toString()?.trim() ?: ""
+            if (matchesShortFeedTriggerLabel(platform, id, desc, text)) {
+                return true
+            }
+            node = try { node.parent } catch (_: Exception) { null }
+            hops++
+        }
+        return false
+    }
+
+    private fun matchesShortFeedTriggerLabel(
+        platform: ShortPlatform,
+        id: String,
+        desc: String,
+        text: String
+    ): Boolean {
+        return when (platform) {
+            ShortPlatform.INSTAGRAM -> id.contains("clips_tab", true) ||
+                desc.equals("Reels", true) ||
+                text.equals("Reels", true) ||
+                desc.startsWith("Reel by", true)
+            ShortPlatform.YOUTUBE -> id.contains("reel_item", true) ||
+                id.contains("shorts_lockup", true) ||
+                desc.equals("Shorts", true) ||
+                text.equals("Shorts", true) ||
+                desc.contains(" - play Short", true)
+            ShortPlatform.FACEBOOK -> id.contains("reels_tab", true) ||
+                id.contains("fb_shorts", true) ||
+                desc.equals("Reels", true) ||
+                text.equals("Reels", true)
+            ShortPlatform.SNAPCHAT -> id.contains("spotlight_tab", true) ||
+                id.contains("ngs_spotlight", true) ||
+                desc.equals("Spotlight", true) ||
+                text.equals("Spotlight", true)
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (!::prefs.isInitialized) prefs = PrefsManager(this)
@@ -314,20 +418,37 @@ class ScrollTrackerService : AccessibilityService() {
             return
         }
 
-        val now = System.currentTimeMillis()
-        if (now < exitSuppressUntilMs) {
-            return
-        }
-
         val platform = ShortPlatform.fromPackage(pkg)
-        if (platform == null || !prefs.isPlatformTracked(platform)) {
+
+        // If user switched to Home launcher or another unrelated app, immediately clear ANY overlay!
+        if (platform == null) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                breakOverlay.dismissImmediate()
                 exitShortFeedIfActive(hideIsland = true, reason = "left to $pkg")
             }
             return
         }
 
+        val isTracked = prefs.isPlatformTracked(platform)
+        val isAllDayBlocked = isPlatformAllDayBlocked(platform)
+        val isBlockedNow = isAllDayBlocked || isDailyLimitBlocking()
+
+        // Allow through if EITHER tracking OR blocking is enabled for this platform
+        if (!isTracked && !isBlockedNow) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                breakOverlay.dismissImmediate()
+                exitShortFeedIfActive(hideIsland = true, reason = "untracked ${platform.shortCode}")
+            }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now < exitSuppressUntilMs) {
+            return
+        }
+
         if (activePlatform != platform) {
+            breakOverlay.dismissImmediate()
             exitShortFeedIfActive(hideIsland = true, reason = "switch to ${platform.shortCode}")
             activePlatform = platform
             lastPagerIndex = -1
@@ -336,9 +457,44 @@ class ScrollTrackerService : AccessibilityService() {
         }
         activeAppPackage = pkg
 
+        // =====================================================================
+        // ZERO-DELAY INSTANT BLOCK FAST-PATH
+        // When blocking is active, NEVER wait for 180-420ms debounce!
+        // =====================================================================
+        if (isBlockedNow) {
+            if (breakOverlay.isCurrentlyShowing()) return
+
+            // 1. Intercept tap on Reels / Shorts / Spotlight tab immediately (0ms!)
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                isClickOpeningShortFeed(event, platform)
+            ) {
+                triggerBlockOverlayNow(platform, isAllDayBlocked, "tap")
+                return
+            }
+
+            // 2. Synchronous immediate scan on window/content/scroll events (light 35ms CPU guard)
+            if (now - lastFastBlockScanMs >= 35L) {
+                lastFastBlockScanMs = now
+                val root = findTargetAppRoot(pkg)
+                if (root != null) {
+                    val dm = resources.displayMetrics
+                    val scan = scanForPlatform(platform, root, dm.widthPixels, dm.heightPixels)
+                    if (scan.isShortFeed) {
+                        triggerBlockOverlayNow(platform, isAllDayBlocked, "instant")
+                        return
+                    }
+                }
+            }
+            // Also schedule one quick follow-up check in 70ms in case the tab view inflates right after click
+            scheduleEval(throttleMs = 70L, forceReset = false)
+            return
+        }
+
+        // =====================================================================
+        // NORMAL TRACKING MODE (Dynamic Island + Accurate 1-to-1 Counting)
+        // =====================================================================
         val dm = resources.displayMetrics
 
-        // 1. Inspect genuine full-screen vertical pager scroll events
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             var isVerticalFullScreen = false
             var dy = 0
@@ -346,7 +502,7 @@ class ScrollTrackerService : AccessibilityService() {
                 dy = abs(event.scrollDeltaY)
                 val dx = abs(event.scrollDeltaX)
                 if (dx > dy && dx > dm.widthPixels * 0.08f) {
-                    scheduleEval(throttleMs = 260L, forceReset = false)
+                    scheduleEval(throttleMs = 240L, forceReset = false)
                     return
                 }
             }
@@ -410,16 +566,15 @@ class ScrollTrackerService : AccessibilityService() {
                     }
                 }
 
-                scheduleEval(throttleMs = 310L, forceReset = true)
+                scheduleEval(throttleMs = 280L, forceReset = true)
                 return
             }
         }
 
-        // 2. Non-starving throttle for window/content changes
         val desiredDelay = when {
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> 180L
-            !currentlyInShortFeed -> 260L
-            else -> 420L
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> 140L
+            !currentlyInShortFeed -> 200L
+            else -> 380L
         }
         scheduleEval(throttleMs = desiredDelay, forceReset = false)
     }
@@ -433,7 +588,7 @@ class ScrollTrackerService : AccessibilityService() {
         }
         if (evalScheduled) return
         val elapsed = System.currentTimeMillis() - lastEvalCompletedMs
-        val delay = (throttleMs - elapsed).coerceAtLeast(100L)
+        val delay = (throttleMs - elapsed).coerceAtLeast(50L)
         evalScheduled = true
         mainHandler.postDelayed(evaluateRunnable, delay)
     }
@@ -461,6 +616,20 @@ class ScrollTrackerService : AccessibilityService() {
         return if (active?.packageName?.toString() == targetPkg) active else null
     }
 
+    private fun scanForPlatform(
+        platform: ShortPlatform,
+        root: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int
+    ): ScanResult {
+        return when (platform) {
+            ShortPlatform.INSTAGRAM -> scanInstagramReels(root, screenW, screenH)
+            ShortPlatform.YOUTUBE -> scanYouTubeShorts(root, screenW, screenH)
+            ShortPlatform.FACEBOOK -> scanFacebookReels(root, screenW, screenH)
+            ShortPlatform.SNAPCHAT -> scanSnapchatSpotlight(root, screenW, screenH)
+        }
+    }
+
     private fun evaluateWindow() {
         val now = System.currentTimeMillis()
         if (now < exitSuppressUntilMs) return
@@ -474,12 +643,7 @@ class ScrollTrackerService : AccessibilityService() {
         val screenW = dm.widthPixels
         val screenH = dm.heightPixels
 
-        val scan = when (platform) {
-            ShortPlatform.INSTAGRAM -> scanInstagramReels(root, screenW, screenH)
-            ShortPlatform.YOUTUBE -> scanYouTubeShorts(root, screenW, screenH)
-            ShortPlatform.FACEBOOK -> scanFacebookReels(root, screenW, screenH)
-            ShortPlatform.SNAPCHAT -> scanSnapchatSpotlight(root, screenW, screenH)
-        }
+        val scan = scanForPlatform(platform, root, screenW, screenH)
 
         if (scan.isOverlaySheetOpen && currentlyInShortFeed) {
             pendingForwardAdvance = false
@@ -501,39 +665,18 @@ class ScrollTrackerService : AccessibilityService() {
         consecutiveHits++
 
         val limit = prefs.dailyLimit
-        val totalToday = prefs.getTodayTotal()
-        val isLimitReached = limit > 0 && totalToday >= limit && prefs.autoBlockAtLimit
-        val isAllDay = prefs.blockAllDay || prefs.isPlatformBlocked(platform)
+        val isAllDay = isPlatformAllDayBlocked(platform)
+        val isLimitReached = isDailyLimitBlocking()
 
         if (isAllDay || isLimitReached) {
-            exitShortFeedIfActive(hideIsland = true, reason = "blocked")
-            if (now - lastBlockTimeMs > 1600L) {
-                lastBlockTimeMs = now
-                prefs.incrementBlockedAttempts()
-                recordDiag("${platform.shortCode} blocked (${if (isAllDay) "all-day" else "limit"})")
-                breakOverlay.showLimitLocked(
-                    platformName = platform.displayName,
-                    todayCount = totalToday,
-                    dailyLimit = limit,
-                    brainHealth = prefs.computeBrainHealth(totalToday),
-                    isAllDayBlock = isAllDay,
-                    onTurnOffAllDay = if (isAllDay) {
-                        {
-                            prefs.blockAllDay = false
-                            prefs.setPlatformBlocked(platform, false)
-                        }
-                    } else {
-                        null
-                    }
-                )
-            }
+            triggerBlockOverlayNow(platform, isAllDay, if (isAllDay) "all-day" else "limit")
             return
         }
 
         val justEntered = !currentlyInShortFeed
         if (justEntered) {
             if (!scan.strongConfidence && consecutiveHits < 2) {
-                scheduleEval(throttleMs = 200L, forceReset = false)
+                scheduleEval(throttleMs = 160L, forceReset = false)
                 return
             }
             currentlyInShortFeed = true
@@ -606,6 +749,12 @@ class ScrollTrackerService : AccessibilityService() {
 
             recordDiag("${platform.shortCode} +1 ($reason) -> $pCount")
 
+            // Immediately block the exact instant the daily limit is reached (zero delay!)
+            if (limit > 0 && newTotal >= limit && prefs.autoBlockAtLimit) {
+                triggerBlockOverlayNow(platform, isAllDay = false, sourceTag = "cap hit")
+                return
+            }
+
             if (prefs.dynamicIslandEnabled) {
                 island.showLiveCounter(
                     feedLabel = platform.feedLabel,
@@ -620,15 +769,29 @@ class ScrollTrackerService : AccessibilityService() {
             }
 
             val breakStep = prefs.breakEveryNReels
-            if (breakStep > 0 && newTotal > 0 && newTotal % breakStep == 0 && (limit == 0 || newTotal < limit)) {
+            if (breakStep > 0 && newTotal > 0 && newTotal % breakStep == 0) {
                 val targetPkgCopy = activeAppPackage
+                island.hideImmediate()
                 breakOverlay.showScrollBreak(
                     todayCount = newTotal,
                     brainHealth = health,
                     onStopScrolling = {
                         forceCloseShortFeed(platform, targetPkgCopy)
                     },
-                    onContinueScrolling = { }
+                    onContinueScrolling = {
+                        if (currentlyInShortFeed && prefs.dynamicIslandEnabled) {
+                            island.showLiveCounter(
+                                feedLabel = platform.feedLabel,
+                                platformCount = prefs.getTodayCount(platform),
+                                totalCount = prefs.getTodayTotal(),
+                                dailyLimit = prefs.dailyLimit,
+                                brainHealth = prefs.computeBrainHealth(),
+                                scrollSeconds = prefs.getTodayScrollSeconds(),
+                                accentHex = platform.accentHex,
+                                animateIncrement = false
+                            )
+                        }
+                    }
                 )
             }
         } else {
